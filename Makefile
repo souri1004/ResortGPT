@@ -30,7 +30,7 @@ concierge:       ## D2: concierge member/resort data + search index
 	$(PY) -m resortgpt.concierge.ingest.indexer
 
 ui:              ## one app for every role (demo sign-in)
-	.venv/Scripts/streamlit run src/resortgpt/ui/app.py
+	$(PY) -m streamlit run src/resortgpt/ui/app.py
 
 mlflow-ui:
 	.venv/Scripts/mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db

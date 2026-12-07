@@ -1,16 +1,7 @@
 [theme]
 base = "light"
-primaryColor = "#257de0"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f4f7fb"
-textColor = "#1d2939"
-borderColor = "#e3e8ef"
-showWidgetBorder = true
-baseRadius = "medium"
-headingFontWeights = [700, 600, 600, 600, 600, 600]
-
-[client]
-toolbarMode = "minimal"
-
-[server]
-headless = true
+primaryColor = "#126b60"
+backgroundColor = "#f8faf8"
+secondaryBackgroundColor = "#e9f1ed"
+textColor = "#153735"
+font = "sans-serif"

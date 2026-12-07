@@ -27,12 +27,14 @@ def load(path: str) -> dict[str, pd.DataFrame]:
 def _metrics() -> dict:
     import json
 
-    f = project_root() / "reports" / "d3" / "metrics.json"
+    f = _dir() / "metrics.json"
+    if not f.exists():
+        f = project_root() / "reports" / "d3" / "metrics.json"
     return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
 
 
 def _ready() -> bool:
-    if (_dir() / "fraud_cases.parquet").exists():
+    if (_dir() / "fraud_cases.parquet").exists() and _metrics():
         return True
     st.info("No token analytics yet. Run `.\\scripts\\run.ps1 tokens` (or `make tokens`).")
     return False
@@ -178,7 +180,7 @@ def token_page() -> None:
 
 def fraud_page() -> None:
     user = auth.require("fraud")
-    st.title("Fraud center")
+    st.title("Fraud investigations")
     if not _ready():
         return
     t, m = load(str(_dir())), _metrics()

@@ -21,7 +21,7 @@ switch ($Task) {
     "timemachine" { Invoke-Step $py @("-m", "resortgpt.forecast.timemachine") }
     "tokens"   { Invoke-Step $py @("-m", "resortgpt.tokens.pipeline") }
     "concierge" { Invoke-Step $py @("-m", "resortgpt.data.build_concierge_data"); Invoke-Step $py @("-m", "resortgpt.concierge.ingest.indexer") }
-    "ui"       { Invoke-Step (Join-Path $root ".venv\Scripts\streamlit.exe") @("run", "src/resortgpt/ui/app.py") }
+    "ui"       { Invoke-Step $py @("-m", "streamlit", "run", "src/resortgpt/ui/app.py") }
     "mlflow-ui" { Invoke-Step (Join-Path $root ".venv\Scripts\mlflow.exe") @("ui", "--backend-store-uri", "sqlite:///mlruns/mlflow.db") }
     "test"     { Invoke-Step $py @("-m", "pytest") }
     "lint"     { Invoke-Step $py @("-m", "ruff", "check", "src", "tests") }

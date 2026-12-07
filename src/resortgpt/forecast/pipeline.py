@@ -539,12 +539,27 @@ def main() -> None:
     ap.add_argument("--config", default=None)
     ap.add_argument("--no-prophet", action="store_true")
     ap.add_argument("--no-mlflow", action="store_true")
+    ap.add_argument("--demo", action="store_true",
+                    help="Fast 90-day forecast and two historical replays, without Prophet or MLflow.")
     args = ap.parse_args()
     dcfg = load_data_config(args.data_config) if args.data_config else load_data_config()
     over = {"mlflow": {"enabled": False}} if args.no_mlflow else None
     fcfg = (load_forecast_config(args.config, over) if args.config
             else load_forecast_config(overrides=over))
-    run(dcfg, fcfg, prophet=False if args.no_prophet else None)
+    if args.demo:
+        from resortgpt.forecast.timemachine import precompute
+
+        fcfg.origin_step_days = 28
+        fcfg.lightgbm.update(n_estimators=55, n_jobs=3)
+        fcfg.cancellation.snapshot_step_days = 60
+        fcfg.cancellation.lightgbm.update(n_estimators=50, n_jobs=3)
+        fcfg.time_machine.origin_step_days = 35
+        fcfg.time_machine.lightgbm.update(n_estimators=35, n_jobs=3)
+        fcfg.mlflow.enabled = False
+        run(dcfg, fcfg, prophet=False)
+        precompute(dcfg, fcfg, [pd.Timestamp(d) for d in fcfg.backtest_origins[-2:]])
+    else:
+        run(dcfg, fcfg, prophet=False if args.no_prophet else None)
 
 
 if __name__ == "__main__":
