@@ -99,8 +99,9 @@ def mlflow_runs() -> pd.DataFrame:
         runs = pd.read_sql(q, con)
         if runs.empty:
             return runs
-        ids = ",".join(f"'{u}'" for u in runs["run_uuid"])
-        m = pd.read_sql(f"select run_uuid, key, value from latest_metrics where run_uuid in ({ids})", con)
+        ids = runs["run_uuid"].tolist()
+        placeholders = ",".join("?" for _ in ids)
+        m = pd.read_sql(f"select run_uuid, key, value from latest_metrics where run_uuid in ({placeholders})", con, params=ids)
     wide = m.pivot_table(index="run_uuid", columns="key", values="value").reset_index()
     runs = runs.merge(wide, on="run_uuid", how="left")
     runs["started"] = pd.to_datetime(runs["start_time"], unit="ms")

@@ -62,7 +62,8 @@ def run(cfg: dict | None = None, dcfg=None) -> dict:
                "fraud_usd_total": float(combined["usd_fraud_total"]),
                "segment_purity": seg["quality"]["purity"], "segment_ari": seg["quality"]["adjusted_rand"],
                "runtime_s": time.perf_counter() - t0}
-    (rep_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    for folder in (rep_dir, out_dir):
+        (folder / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     _report(rep_dir, k, health, parts, fr, seg)
     log.info("D3 done in %.0fs -> %s", metrics["runtime_s"], out_dir)
     return {"metrics": metrics, **tables}

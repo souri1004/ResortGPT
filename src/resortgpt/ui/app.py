@@ -34,34 +34,31 @@ ROLE_BLURB = {
 
 
 def login_page() -> None:
-    st.title("ResortGPT")
-    st.caption(
-        "Demo sign-in: pick a role to see the app as that user. Each role sees different pages "
-        "and data (configs/rbac.yaml)."
-    )
+    st.html("""
+    <header class="resort-cover">
+      <p>Global Resorts International</p>
+      <h1>ResortGPT</h1>
+      <div>Resort operations &amp; vacation concierge</div>
+    </header>
+    """)
     users = auth.demo_users()
-    for row in range(0, len(users), 3):
-        cols = st.columns(3)
-        for col, spec in zip(cols, users[row : row + 3], strict=False):
-            user = auth.make_user(spec)
-            with col.container(border=True):
-                st.markdown(f"**{user.role_label}**")
-                st.caption(ROLE_BLURB.get(user.role, ""))
-                if user.role == "member":
-                    mid = st.selectbox(
-                        "Member",
-                        list(DEMO_MEMBERS),
-                        index=list(DEMO_MEMBERS).index(user.member_id),
-                        format_func=lambda m: DEMO_MEMBERS[m],
-                        key="login-member",
-                        label_visibility="collapsed",
-                    )
-                    spec = spec | {"member_id": mid, "name": DEMO_MEMBERS[mid].split(" (")[0]}
-                else:
-                    st.markdown(f"{spec['name']}")
-                if st.button("Sign in", key=f"login-{spec['user_id']}", type="primary", width="stretch"):
-                    auth.sign_in(auth.make_user(spec))
-                    st.rerun()
+    with st.container(border=True):
+        st.subheader("Open your workspace")
+        left, right = st.columns([3, 2])
+        spec = left.selectbox("Demo role", users,
+                              format_func=lambda row: auth.make_user(row).role_label)
+        user = auth.make_user(spec)
+        if user.role == "member":
+            mid = right.selectbox("Member", list(DEMO_MEMBERS),
+                                  index=list(DEMO_MEMBERS).index(user.member_id),
+                                  format_func=DEMO_MEMBERS.get)
+            spec = spec | {"member_id": mid, "name": DEMO_MEMBERS[mid].split(" (")[0]}
+        else:
+            right.text_input("Demo account", value=user.name, disabled=True)
+        st.caption(ROLE_BLURB[user.role])
+        if st.button("Enter workspace", icon=":material/arrow_forward:", type="primary"):
+            auth.sign_in(auth.make_user(spec))
+            st.rerun()
 
 
 def pages_for(user: auth.User) -> list:
@@ -94,12 +91,26 @@ def pages_for(user: auth.User) -> list:
 
 def main() -> None:
     st.set_page_config(page_title="ResortGPT", page_icon="🌴", layout="wide")
+    st.html("""
+    <style>
+    .resort-cover {background:linear-gradient(108deg,#103e43 0%,#145658 65%,#307875);
+      color:#fff;padding:clamp(24px,5vw,66px);border-radius:20px;margin:0 0 1rem;}
+    .resort-cover p {margin:0 0 16px;letter-spacing:.14em;text-transform:uppercase;
+      font-size:.76rem;font-weight:650;color:#bfe6dd;}
+    .resort-cover h1 {color:white;font-family:Georgia,serif;font-weight:500;
+      font-size:clamp(2.6rem,6vw,5rem);letter-spacing:-.055em;line-height:1.05;padding:0;}
+    .resort-cover div {color:#dbefeb;margin-top:12px;font-size:1.08rem;}
+    [data-testid="stMetric"] {border-top:3px solid #278477;background:#fff;}
+    [data-testid="stSidebar"] {border-right:1px solid #d0dfdc;}
+    </style>
+    """)
     user = auth.current_user()
     if user is None:
         st.navigation([st.Page(login_page, title="Sign in", url_path="login")], position="hidden").run()
         return
 
     with st.sidebar:
+        st.title("ResortGPT")
         st.markdown(f"**{user.name}**  \n{user.role_label} · {user.scope_label}")
         if st.button("Switch role / sign out", width="stretch"):
             auth.sign_out()

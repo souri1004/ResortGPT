@@ -137,8 +137,7 @@ def time_machine_page() -> None:
     if user is not None and user.scope:                  # resort managers / directors: own resorts
         allowed = set(user.scope_resorts(data["resorts"])["resort_id"])
         d, o = d[d["resort_id"].isin(allowed)], o[o["resort_id"].isin(allowed)]
-        st.caption(f"Showing your resorts only ({user.scope_label}). Forecast error and cancellation "
-                   "figures below are portfolio-wide.")
+        st.caption(f"Showing your resorts only ({user.scope_label}).")
 
     by_resort = d.groupby("resort_id")["gain_total"].sum().sort_values(ascending=False)
     labels = {"ALL": "All resorts"} | {r: names[r] for r in by_resort.index}
@@ -156,14 +155,22 @@ def time_machine_page() -> None:
         col.metric(label, _usd(view[c].sum()), border=True)
 
     st.subheader("Forecast made that day vs what happened")
-    a = st.columns(3)
-    a[0].metric("Forecast error (WAPE)", f"{s['wape_lightgbm']:.1%}",
-                f"{(s['wape_lightgbm'] - s['wape_pickup']) * 100:+.1f} pts vs pickup baseline",
+    from resortgpt.forecast.evaluate import score
+
+    checked = view.dropna(subset=["actual_occ"])
+    accuracy = score(checked["actual_occ"], checked["occ_p50"], checked["capacity"],
+                     checked["occ_p10"], checked["occ_p90"])
+    pickup = score(checked["actual_occ"], checked["occ_pickup"], checked["capacity"])
+    full_scope = pick == "ALL" and (user is None or not user.scope)
+    a = st.columns(3 if full_scope else 2)
+    a[0].metric("Forecast error (WAPE)", f"{accuracy['wape']:.1%}",
+                f"{(accuracy['wape'] - pickup['wape']) * 100:+.1f} pts vs pickup",
                 delta_color="inverse", border=True)
-    a[1].metric("Actuals inside P10-P90", f"{s['coverage_p10_p90']:.0%}", border=True)
-    a[2].metric("Cancellations: predicted vs actual",
-                f"{s['cancel_expected']:,.0f} / {s['cancel_actual']:,.0f}",
-                f"AUC {s['cancel_auc']:.2f}", delta_color="off", border=True)
+    a[1].metric("Actuals inside P10-P90", f"{accuracy['coverage_p10_p90']:.0%}", border=True)
+    if full_scope:
+        a[2].metric("Cancellations: predicted vs actual",
+                    f"{s['cancel_expected']:,.0f} / {s['cancel_actual']:,.0f}",
+                    f"AUC {s['cancel_auc']:.2f}", delta_color="off", border=True)
     chart_data = _portfolio(view) if pick == "ALL" else view.sort_values("date")
     st.altair_chart(occupancy_chart(chart_data), width="stretch")
 
@@ -185,20 +192,21 @@ def time_machine_page() -> None:
             "gain_total": st.column_config.NumberColumn("Total", format="dollar"),
         })
 
-    with st.expander("Every replay date"):
-        t = summary.assign(origin=pd.to_datetime(summary["origin"]))
-        usd_cols = ["gain_total_usd", "gain_pricing_usd", "gain_allocation_usd"]
-        st.dataframe(t[["origin", *usd_cols, "wape_lightgbm", "wape_pickup", "coverage_p10_p90"]],
-                     hide_index=True, width="stretch",
-                     column_config={
-                         "origin": st.column_config.DateColumn("Date", format="DD MMM YYYY"),
-                         **{c: st.column_config.NumberColumn(c.replace("_usd", "").replace("_", " "),
-                                                             format="dollar")
-                            for c in usd_cols},
-                         "wape_lightgbm": st.column_config.NumberColumn("WAPE model", format="percent"),
-                         "wape_pickup": st.column_config.NumberColumn("WAPE pickup", format="percent"),
-                         "coverage_p10_p90": st.column_config.NumberColumn("Coverage", format="percent"),
-                     })
+    if full_scope:
+        with st.expander("Every replay date"):
+            t = summary.assign(origin=pd.to_datetime(summary["origin"]))
+            usd_cols = ["gain_total_usd", "gain_pricing_usd", "gain_allocation_usd"]
+            st.dataframe(t[["origin", *usd_cols, "wape_lightgbm", "wape_pickup", "coverage_p10_p90"]],
+                         hide_index=True, width="stretch",
+                         column_config={
+                             "origin": st.column_config.DateColumn("Date", format="DD MMM YYYY"),
+                             **{c: st.column_config.NumberColumn(c.replace("_usd", "").replace("_", " "),
+                                                                 format="dollar")
+                                for c in usd_cols},
+                             "wape_lightgbm": st.column_config.NumberColumn("WAPE model", format="percent"),
+                             "wape_pickup": st.column_config.NumberColumn("WAPE pickup", format="percent"),
+                             "coverage_p10_p90": st.column_config.NumberColumn("Coverage", format="percent"),
+                         })
     with st.expander("How the dollars are counted"):
         st.markdown(
             "- **Channel allocation**: the booking limits from that day are replayed on what was "
