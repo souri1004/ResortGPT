@@ -119,7 +119,7 @@ def token_page() -> None:
 
 def fraud_page() -> None:
     user = auth.require("fraud")
-    st.title("Fraud center")
+    st.title("Fraud investigations")
     if not _ready():
         return
     t, m = load(str(_dir())), _metrics()

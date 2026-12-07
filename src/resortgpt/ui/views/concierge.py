@@ -176,10 +176,13 @@ def wallet(member_id: str, masked: bool = False) -> None:
 
 def my_vacation_page() -> None:
     user = auth.require("concierge:chat:self")
-    st.title(f"Hi {user.name.split()[0]}, where to next?")
-    wallet(user.member_id)
-    st.subheader("Ask your vacation concierge")
-    chat(user.member_id, key="member", show_trace=False, starters=MEMBER_STARTERS)
+    st.title("My membership")
+    st.caption(f"{user.name} / Member {user.member_id}")
+    account, concierge = st.tabs(["Wallet and tier", "Vacation concierge"])
+    with account:
+        wallet(user.member_id)
+    with concierge:
+        chat(user.member_id, key="member", show_trace=False, starters=MEMBER_STARTERS)
 
 
 def concierge_page() -> None:

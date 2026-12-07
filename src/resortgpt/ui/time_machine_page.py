@@ -114,8 +114,8 @@ def headline(opp: pd.DataFrame, origin: pd.Timestamp) -> str | None:
 
 
 def time_machine_page() -> None:
-    st.title("Time Machine")
-    st.caption("Instead of asking you to trust the model, go back in time. Each date retrains every "
+    st.title("Historical planning")
+    st.caption("Review a previous planning cycle. Each date retrains every "
                "model on only the data GRI had that day, then replays the 90 days that followed.")
     path = _data_dir()
     if not (path / "summary.parquet").exists():

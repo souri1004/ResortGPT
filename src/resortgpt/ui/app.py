@@ -22,101 +22,114 @@ import streamlit as st  # noqa: E402
 from resortgpt.ui import auth  # noqa: E402
 from resortgpt.ui.views.concierge import DEMO_MEMBERS  # noqa: E402
 
-ROLE_BLURB = {
-    "member": "Owner / loyalty member: own balance, tier and the vacation concierge.",
-    "support_agent": "Member services: chats on behalf of any member, sees the answer trace.",
-    "resort_manager": "Runs 3 Hawaii resorts: forecast, actions and Time Machine for those only.",
-    "regional_director": "Oversees Europe: every resort in the region.",
-    "fraud_analyst": "Risk team: token economy and the fraud case queue with reason codes.",
-    "finance_exec": "Company-wide revenue, token liability with what-if, fraud totals, platform cost.",
-    "ml_admin": "AI platform: model accuracy, RAG evaluation, MLflow, concierge test mode.",
-}
-
-
 def login_page() -> None:
     st.html("""
-    <header class="resort-cover">
-      <p>Global Resorts International</p>
-      <h1>ResortGPT</h1>
-      <div>Resort operations &amp; vacation concierge</div>
-    </header>
+    <div class="gri-mast"><b>GRI</b><span>Global Resorts International</span></div>
     """)
-    users = auth.demo_users()
-    with st.container(border=True):
-        st.subheader("Open your workspace")
-        left, right = st.columns([3, 2])
-        spec = left.selectbox("Demo role", users,
-                              format_func=lambda row: auth.make_user(row).role_label)
-        user = auth.make_user(spec)
-        if user.role == "member":
-            mid = right.selectbox("Member", list(DEMO_MEMBERS),
-                                  index=list(DEMO_MEMBERS).index(user.member_id),
-                                  format_func=DEMO_MEMBERS.get)
-            spec = spec | {"member_id": mid, "name": DEMO_MEMBERS[mid].split(" (")[0]}
+    with st.container(key="access_panel", border=True):
+        st.title("Account access")
+        area = st.segmented_control("Workspace", ["Member services", "Staff operations"],
+                                    default="Member services", label_visibility="collapsed")
+        accounts = auth.demo_users()
+        if area != "Staff operations":
+            st.subheader("Member portal")
+            st.write("View your token wallet, track your tier and ask about your next stay.")
+            spec = next(row for row in accounts if row["role"] == "member")
+            member = st.selectbox("Member account", list(DEMO_MEMBERS), index=list(DEMO_MEMBERS).index(spec["member_id"]),
+                                  format_func=lambda mid: DEMO_MEMBERS[mid].split(" (")[0])
+            spec = spec | {"member_id": member, "name": DEMO_MEMBERS[member].split(" (")[0]}
         else:
-            right.text_input("Demo account", value=user.name, disabled=True)
-        st.caption(ROLE_BLURB[user.role])
-        if st.button("Enter workspace", icon=":material/arrow_forward:", type="primary"):
+            st.subheader("Operations workspace")
+            st.write("Open the portfolio, member services or risk tools assigned to your role.")
+            spec = st.selectbox("Staff account", [row for row in accounts if row["role"] != "member"],
+                                format_func=lambda row: f"{row['name']}  /  {auth.make_user(row).role_label}")
+        if st.button("Open workspace", icon=":material/arrow_forward:", type="primary"):
             auth.sign_in(auth.make_user(spec))
             st.rerun()
+        st.caption("Demo accounts use simulated resort and member data.")
 
 
-def pages_for(user: auth.User) -> list:
+def page_specs() -> list:
     from resortgpt.ui.time_machine_page import time_machine_page
     from resortgpt.ui.views.concierge import concierge_page, my_vacation_page
     from resortgpt.ui.views.forecast import forecast_page
     from resortgpt.ui.views.overview import overview_page
+    from resortgpt.ui.views.architecture import architecture_page
     from resortgpt.ui.views.platform import platform_page
     from resortgpt.ui.views.tokens import fraud_page, token_page
 
-    candidates = [
-        ("concierge:chat:self", my_vacation_page, "My vacation", "my-vacation", ":material/beach_access:"),
-        ("overview", overview_page, "Overview", "overview", ":material/dashboard:"),
+    return [
+        ("concierge:chat:self", my_vacation_page, "My membership", "my-vacation", ":material/beach_access:"),
+        ("overview", overview_page, "Portfolio overview", "overview", ":material/dashboard:"),
         ("forecast", forecast_page, "Revenue forecast", "forecast", ":material/trending_up:"),
-        ("timemachine", time_machine_page, "Time Machine", "time-machine", ":material/history:"),
+        ("timemachine", time_machine_page, "Historical planning", "time-machine", ":material/history:"),
         ("tokens", token_page, "Token economy", "tokens", ":material/toll:"),
-        ("fraud", fraud_page, "Fraud center", "fraud", ":material/gpp_maybe:"),
+        ("fraud", fraud_page, "Fraud investigations", "fraud", ":material/gpp_maybe:"),
         ("concierge:chat:any", concierge_page, "Concierge", "concierge", ":material/support_agent:"),
         ("concierge:chat:policy", concierge_page, "Concierge", "concierge", ":material/chat:"),
         ("concierge:chat:test", concierge_page, "Concierge", "concierge", ":material/chat:"),
+        ("platform:read", architecture_page, "Platform architecture", "architecture", ":material/account_tree:"),
         ("platform", platform_page, "Platform & quality", "platform", ":material/monitoring:"),
     ]
-    pages, seen = [], set()
-    for perm, fn, title, url, icon in candidates:
-        if user.can(perm) and url not in seen:
+
+
+def pages_for(user: auth.User) -> dict:
+    sections = {
+        "my-vacation": "Membership", "concierge": "Member services",
+        "overview": "Resort operations", "forecast": "Resort operations",
+        "time-machine": "Resort operations", "tokens": "Finance and risk",
+        "fraud": "Finance and risk", "architecture": "Platform", "platform": "Platform",
+    }
+    groups, seen = {}, set()
+    # Start each role on the screen it uses most.
+    landing = {"fraud_analyst": "fraud", "ml_admin": "platform"}.get(user.role)
+    specs = sorted(page_specs(), key=lambda row: row[3] != landing)
+    for perm, fn, title, url, icon in specs:
+        allowed = perm in user.permissions if url == "architecture" else user.can(perm)
+        if allowed and url not in seen:
+            page = st.Page(fn, title=title, url_path=url, icon=icon, default=not seen)
+            groups.setdefault(sections[url], []).append(page)
             seen.add(url)
-            pages.append(st.Page(fn, title=title, url_path=url, icon=icon, default=not pages))
-    return pages
+    return groups
 
 
 def main() -> None:
-    st.set_page_config(page_title="ResortGPT", page_icon="🌴", layout="wide")
+    st.set_page_config(page_title="GRI | Resort services", page_icon=":material/apartment:", layout="wide")
     st.html("""
     <style>
-    .resort-cover {background:linear-gradient(108deg,#103e43 0%,#145658 65%,#307875);
-      color:#fff;padding:clamp(24px,5vw,66px);border-radius:20px;margin:0 0 1rem;}
-    .resort-cover p {margin:0 0 16px;letter-spacing:.14em;text-transform:uppercase;
-      font-size:.76rem;font-weight:650;color:#bfe6dd;}
-    .resort-cover h1 {color:white;font-family:Georgia,serif;font-weight:500;
-      font-size:clamp(2.6rem,6vw,5rem);letter-spacing:-.055em;line-height:1.05;padding:0;}
-    .resort-cover div {color:#dbefeb;margin-top:12px;font-size:1.08rem;}
-    [data-testid="stMetric"] {border-top:3px solid #278477;background:#fff;}
-    [data-testid="stSidebar"] {border-right:1px solid #d0dfdc;}
+    :root {--gri-ink:#153f3a;--gri-line:#d8e2dd;}
+    .gri-mast {display:flex;align-items:center;gap:1.2rem;color:var(--gri-ink);
+      padding:.75rem 0 1.5rem;border-bottom:1px solid var(--gri-line);margin-bottom:1.2rem;}
+    .gri-mast b,.gri-side b {font:600 2.6rem Georgia,serif;letter-spacing:-.08em;}
+    .gri-mast span {font-size:.92rem;letter-spacing:.06em;border-left:1px solid #a9beb5;padding-left:1.2rem;}
+    .gri-side {display:flex;align-items:center;gap:.9rem;border-bottom:1px solid var(--gri-line);
+      padding:0 0 1rem;margin-bottom:.5rem;color:var(--gri-ink);}
+    .gri-side span {max-width:10rem;font-size:.85rem;font-weight:600;line-height:1.35;}
+    .st-key-access_panel {max-width:44rem;background:white;margin:auto;padding:clamp(1.1rem,3vw,2.2rem);
+      border-top:4px solid #246958!important;box-shadow:0 14px 50px #173e3010;}
+    [data-testid="stMainBlockContainer"] {max-width:1510px;padding-top:3.6rem;}
+    [data-testid="stMetric"] {background:white;border-top:3px solid #287767;border-radius:10px;}
+    [data-testid="stSidebar"] {border-right:1px solid var(--gri-line);}
+    h1 {letter-spacing:-.035em;} [data-testid="stDataFrame"] {background:white;}
     </style>
     """)
     user = auth.current_user()
     if user is None:
-        st.navigation([st.Page(login_page, title="Sign in", url_path="login")], position="hidden").run()
+        st.navigation([st.Page(login_page, title="Account access", default=True)], position="hidden").run()
         return
-
+    groups = pages_for(user)
+    nav = st.navigation(groups, position="hidden")
     with st.sidebar:
-        st.title("ResortGPT")
-        st.markdown(f"**{user.name}**  \n{user.role_label} · {user.scope_label}")
-        if st.button("Switch role / sign out", width="stretch"):
-            auth.sign_out()
-            st.rerun()
+        st.html('<div class="gri-side"><b>GRI</b><span>Global Resorts International</span></div>')
+        for section, entries in groups.items():
+            st.caption(section.upper())
+            for page in entries:
+                st.page_link(page, label=page.title, icon=page.icon)
         st.divider()
-    st.navigation(pages_for(user)).run()
+        st.markdown(f"**{user.name}**")
+        st.caption(f"{user.role_label} / {user.scope_label}")
+        st.button("Sign out", on_click=auth.sign_out, icon=":material/logout:")
+    nav.run()
 
 
 if __name__ == "__main__":

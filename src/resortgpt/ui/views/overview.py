@@ -45,7 +45,7 @@ def top_actions(actions: pd.DataFrame, names: pd.Series, n: int = 5) -> pd.DataF
 
 def overview_page() -> None:
     user = auth.require("overview")
-    st.title("Overview")
+    st.title("Portfolio overview")
     if not D.d1_ready():
         D.missing_d1()
         return
