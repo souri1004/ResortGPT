@@ -12,6 +12,11 @@ data/curated/
 data/labels/
 data/forecast/
 reports/
+!data/reports/
+data/external/*
+!data/external/README.md
+data/index/
+data/runtime/
 
 # MLOps artifacts
 mlruns/

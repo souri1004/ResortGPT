@@ -17,3 +17,22 @@ projected room revenue, and pricing or promotion opportunities. Open the
 file. The demo uses synthetic data and runs without a backend or credentials.
 
 Run the forecast fixture tests with `python -m unittest discover -s tests`.
+
+## AI Vacation Concierge (Domain 2)
+
+A RAG chatbot that answers questions on resort amenities, token usage, exchanges, loyalty
+benefits, availability and membership upgrades, with a citation on every fact.
+Full details: `src/resortgpt/concierge/README.md`; design: `docs/CONCIERGE_DESIGN.md`.
+
+```powershell
+pip install -e ".[neural,dev]"
+python -m resortgpt.data.download                  # real hotel booking data (seasonality)
+python -m resortgpt.data.build_concierge_data      # concierge members, resorts, availability
+python -m resortgpt.concierge.ingest.indexer       # search index
+streamlit run app/concierge_ui.py                  # chat UI
+pytest tests/concierge                             # concierge tests
+```
+
+Optional LLM keys go in a git-ignored `.env` (`GOOGLE_API_KEY`, `GROQ_API_KEY` or
+`ANTHROPIC_API_KEY`); without them the concierge still answers offline with citations.
+

@@ -1,0 +1,61 @@
+# AI Vacation Concierge configuration. Paths are relative to the project root.
+# Any value can be overridden in code: load_config(overrides={"llm": {"provider": "offline"}}).
+
+paths:
+  docs_dir: data/docs
+  index_dir: data/index
+  resorts: data/reference/resorts.json
+  demo_members: data/reference/demo_members.json
+  members: data/curated/members.csv
+  availability: data/curated/availability_forecast.csv
+  loyalty: configs/loyalty.yaml
+  prompts_dir: configs/prompts
+  runtime_dir: data/runtime          # memory DB, traces, feedback
+
+ingest:
+  strategy: structure                # structure | fixed (fixed is kept for the ablation)
+  max_tokens: 320                    # approx. tokens per chunk
+  overlap_ratio: 0.15
+
+retrieval:
+  embedder: auto                     # bge | tfidf | auto (bge when sentence-transformers loads, else tfidf)
+  embed_model: BAAI/bge-small-en-v1.5
+  reranker: auto                     # cross_encoder | none | auto
+  rerank_model: cross-encoder/ms-marco-MiniLM-L-6-v2
+  mode: hybrid_rerank                # bm25 | dense | hybrid | hybrid_rerank
+  candidates: 20                     # per retriever, before fusion
+  top_k: 5
+  rrf_k: 60
+  # Below this relevance the concierge says "I don't know" instead of answering.
+  # Relevance is the reranker probability (cross-encoder) or cosine similarity (dense only).
+  min_relevance:
+    cross_encoder: 0.02
+    dense: 0.30
+    tfidf: 0.08
+  # A match at least this strong is trusted even if the question has words the documents never use
+  # ("daughter" vs "family member"). Below it, unknown words ("llamas") make the concierge decline.
+  strong_relevance:
+    cross_encoder: 0.50
+    dense: 0.68                      # bge-small cosine; paraphrases score ~0.70, off-topic <= 0.66
+    tfidf: 0.25
+
+llm:
+  provider: auto                     # anthropic | gemini | groq | offline | auto (all with a key, in that order)
+  model: claude-opus-5-5
+  gemini_model: gemini-3.5-flash
+  groq_model: openai/gpt-oss-120b
+  max_tokens: 4000
+
+
+guardrails:
+  groundedness_threshold: 0.70
+  min_citation_coverage: 0.70
+  max_regenerations: 1
+
+availability:
+  available_below: 0.85              # expected occupancy below this counts as "has space"
+  forecast_horizon_days: 90
+  default_window_days: 30            # used when the member gives no dates
+
+memory:
+  max_turns: 6
