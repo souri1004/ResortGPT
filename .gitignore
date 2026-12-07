@@ -11,6 +11,11 @@ data/raw/
 data/curated/
 data/labels/
 reports/
+!data/reports/
+data/external/*
+!data/external/README.md
+data/index/
+data/runtime/
 
 # MLOps artifacts
 mlruns/

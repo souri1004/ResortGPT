@@ -1,0 +1,66 @@
+{
+  "ablation": [],
+  "pipeline": {
+    "n": 47,
+    "answer_accuracy": 0.9523809523809523,
+    "abstention": 1.0,
+    "false_refusals": 0.0,
+    "grounded_rate": 0.9761904761904762,
+    "cited_rate": 1.0,
+    "latency_p50_ms": 1255.1784999668598,
+    "latency_p95_ms": 9548.89470001217,
+    "by_category": {
+      "amenities": "3/3",
+      "availability": "2/2",
+      "cancellation": "3/3",
+      "exchange": "4/5",
+      "holiday": "3/3",
+      "loyalty": "6/6",
+      "ownership": "3/3",
+      "ps_example": "4/4",
+      "recommendation": "2/2",
+      "tokens": "10/11",
+      "unanswerable": "5/5"
+    },
+    "failures": [
+      {
+        "id": "tok-09",
+        "category": "tokens",
+        "answerable": true,
+        "ok": false,
+        "answered": true,
+        "grounded": true,
+        "cited": true,
+        "missing": [
+          "900"
+        ],
+        "intents": [
+          "tokens"
+        ],
+        "answer": "Your Resort Token balance is 2,600 RT [1].",
+        "llm": "gemini:gemini-3.5-flash > groq:openai/gpt-oss-120b"
+      },
+      {
+        "id": "exc-04",
+        "category": "exchange",
+        "answerable": true,
+        "ok": false,
+        "answered": true,
+        "grounded": true,
+        "cited": true,
+        "missing": [
+          "not available"
+        ],
+        "intents": [
+          "policy"
+        ],
+        "answer": "Hi Rahul, here is what I found.\nYes, you can exchange your ownership week with our partner brands, Harborline Resorts and Vista Mar Collection, as well as with any GRI resort [1].\nYou cannot exchange into the same resort and the same week you deposited [1].",
+        "llm": "offline"
+      }
+    ],
+    "llm": "gemini:gemini-3.5-flash > groq:openai/gpt-oss-120b",
+    "written_by_llm": "14/42",
+    "relevance": "cross_encoder",
+    "embedder": "bge"
+  }
+}
