@@ -1,149 +1,111 @@
-"""Streamlit entry point for the ResortGPT forecast dashboard."""
+"""ResortGPT: one app for every role.
 
-from dataclasses import asdict
-from statistics import mean
+    streamlit run src/resortgpt/ui/app.py        (or .\\scripts\\run.ps1 ui / make ui)
 
-import altair as alt
-import pandas as pd
-import streamlit as st
+Sign in as a demo user (one per role). The role decides which pages appear (configs/rbac.yaml);
+the scope decides which resorts or which member account each page shows.
+"""
 
-from forecast_demo import (
-    FORECAST_DAYS,
-    PRICING_THRESHOLD,
-    PROMOTION_THRESHOLD,
-    RESORTS,
-    ForecastDay,
-    Resort,
-    forecast_for,
-    longest_action_window,
-)
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+# `streamlit run` only puts this folder on the path; make the resortgpt package importable even
+# when it is not pip-installed in the interpreter running Streamlit.
+_SRC = Path(__file__).resolve().parents[2]
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+import streamlit as st  # noqa: E402
+
+from resortgpt.ui import auth  # noqa: E402
+from resortgpt.ui.views.concierge import DEMO_MEMBERS  # noqa: E402
+
+ROLE_BLURB = {
+    "member": "Owner / loyalty member: own balance, tier and the vacation concierge.",
+    "support_agent": "Member services: chats on behalf of any member, sees the answer trace.",
+    "resort_manager": "Runs 3 Hawaii resorts: forecast, actions and Time Machine for those only.",
+    "regional_director": "Oversees Europe: every resort in the region.",
+    "fraud_analyst": "Risk team: token economy and the fraud case queue with reason codes.",
+    "finance_exec": "Company-wide revenue, token liability with what-if, fraud totals, platform cost.",
+    "ml_admin": "AI platform: model accuracy, RAG evaluation, MLflow, concierge test mode.",
+}
 
 
-def occupancy_chart(frame: pd.DataFrame) -> alt.LayerChart:
-    """Show the median forecast and the P10–P90 interval over time."""
-    base = alt.Chart(frame).encode(
-        x=alt.X("date:T", title=None, scale=alt.Scale(type="utc")),
+def login_page() -> None:
+    st.title("ResortGPT")
+    st.caption(
+        "Demo sign-in: pick a role to see the app as that user. Each role sees different pages "
+        "and data (configs/rbac.yaml)."
     )
-    occupancy_axis = alt.Y(
-        "occupancy:Q", title="Occupancy", axis=alt.Axis(format=".0%"),
-        scale=alt.Scale(domain=[0, 1]),
-    )
-    interval = base.mark_area(color="#0F766E", opacity=0.18).encode(
-        y=alt.Y("occupancy_p10:Q", title="Occupancy"),
-        y2="occupancy_p90:Q",
-    )
-    forecast = base.mark_line(color="#0F766E", strokeWidth=3).encode(y=occupancy_axis)
-    points = base.mark_point(opacity=0).encode(
-        y=occupancy_axis,
-        tooltip=[
-            alt.Tooltip("date:T", title="Stay date", format="%d %b %Y", timeUnit="utcyearmonthdate"),
-            alt.Tooltip("occupancy:Q", title="Median", format=".1%"),
-            alt.Tooltip("occupancy_p10:Q", title="P10", format=".1%"),
-            alt.Tooltip("occupancy_p90:Q", title="P90", format=".1%"),
-        ],
-    )
-    return (interval + forecast + points).properties(height=280)
+    users = auth.demo_users()
+    for row in range(0, len(users), 3):
+        cols = st.columns(3)
+        for col, spec in zip(cols, users[row : row + 3], strict=False):
+            user = auth.make_user(spec)
+            with col.container(border=True):
+                st.markdown(f"**{user.role_label}**")
+                st.caption(ROLE_BLURB.get(user.role, ""))
+                if user.role == "member":
+                    mid = st.selectbox(
+                        "Member",
+                        list(DEMO_MEMBERS),
+                        index=list(DEMO_MEMBERS).index(user.member_id),
+                        format_func=lambda m: DEMO_MEMBERS[m],
+                        key="login-member",
+                        label_visibility="collapsed",
+                    )
+                    spec = spec | {"member_id": mid, "name": DEMO_MEMBERS[mid].split(" (")[0]}
+                else:
+                    st.markdown(f"{spec['name']}")
+                if st.button("Sign in", key=f"login-{spec['user_id']}", type="primary", width="stretch"):
+                    auth.sign_in(auth.make_user(spec))
+                    st.rerun()
 
 
-def show_action(
-    days: list[ForecastDay], *, heading: str, action: str, empty_message: str
-) -> None:
-    """Describe a recommended action for the selected dates."""
-    with st.container(border=True):
-        st.markdown(f"**{heading}**")
-        if days:
-            first_date = days[0].date.strftime("%d %b")
-            last_date = days[-1].date.strftime("%d %b")
-            date_label = first_date if first_date == last_date else f"{first_date}–{last_date}"
-            st.write(f"{date_label} · {mean(day.occupancy for day in days):.0%} average occupancy")
-            st.caption(action)
-        else:
-            st.write(empty_message)
+def pages_for(user: auth.User) -> list:
+    from resortgpt.ui.time_machine_page import time_machine_page
+    from resortgpt.ui.views.concierge import concierge_page, my_vacation_page
+    from resortgpt.ui.views.forecast import forecast_page
+    from resortgpt.ui.views.overview import overview_page
+    from resortgpt.ui.views.platform import platform_page
+    from resortgpt.ui.views.tokens import fraud_page, token_page
 
-
-def show_forecast(resort: Resort, horizon: int) -> None:
-    """Render the selected forecast, action windows and CSV export."""
-    days = forecast_for(resort)[:horizon]
-    frame = pd.DataFrame(asdict(day) for day in days)
-    first_date = days[0].date.strftime("%d %b %Y")
-    last_date = days[-1].date.strftime("%d %b %Y")
-    st.header(resort.name)
-    st.caption(f"{resort.region} · {resort.rooms:,} rooms · {first_date} – {last_date}")
-
-    occupancy, revenue, revpar = st.columns(3)
-    total_revenue = sum(day.projected_revenue_usd for day in days)
-    occupancy.metric("Average occupancy", f"{mean(day.occupancy for day in days):.1%}", border=True)
-    revenue.metric("Projected room revenue", f"${total_revenue:,.0f}", border=True)
-    revpar.metric(
-        "Revenue per available room", f"${total_revenue / (resort.rooms * horizon):,.0f}", border=True
-    )
-
-    st.subheader("Daily occupancy")
-    st.caption("The line shows the median forecast. The shaded band shows the P10–P90 interval.")
-    st.altair_chart(occupancy_chart(frame), width="stretch")
-
-    st.subheader("Recommended actions")
-    prices, promotions = st.columns(2)
-    with prices:
-        show_action(
-            longest_action_window(days, promotion=False),
-            heading="Pricing review",
-            action="Review room rates and staffing for the longest high-demand window.",
-            empty_message=f"No dates exceed {PRICING_THRESHOLD:.0%} forecast occupancy.",
-        )
-    with promotions:
-        show_action(
-            longest_action_window(days, promotion=True),
-            heading="Promotion window",
-            action="Consider a member offer for the longest low-demand window.",
-            empty_message=f"No dates fall below {PROMOTION_THRESHOLD:.0%} forecast occupancy.",
-        )
-
-    with st.expander("Daily forecast data"):
-        st.dataframe(
-            frame,
-            hide_index=True,
-            column_config={
-                "date": st.column_config.DateColumn("Stay date", format="DD MMM YYYY"),
-                "occupancy": st.column_config.NumberColumn("Forecast occupancy", format="percent"),
-                "occupancy_p10": st.column_config.NumberColumn("P10 occupancy", format="percent"),
-                "occupancy_p90": st.column_config.NumberColumn("P90 occupancy", format="percent"),
-                "projected_revenue_usd": st.column_config.NumberColumn(
-                    "Room revenue (USD)", format="dollar"
-                ),
-            },
-        )
-        st.download_button(
-            "Download forecast CSV",
-            frame.to_csv(index=False).encode("utf-8"),
-            file_name=f"{resort.name.lower().replace(' ', '-')}-{horizon}-day-forecast.csv",
-            mime="text/csv",
-        )
-
-
-def revenue_page() -> None:
-    """Render the resort and time-horizon controls."""
-    resort_name = st.sidebar.selectbox("Resort", [resort.name for resort in RESORTS])
-    horizon = st.sidebar.radio(
-        "Forecast horizon", (30, 60, FORECAST_DAYS), index=2,
-        format_func=lambda value: f"{value} days",
-    )
-    st.title("Revenue forecast")
-    st.caption("Demo data · Synthetic forecasts for fictional resorts")
-    resort = next(resort for resort in RESORTS if resort.name == resort_name)
-    show_forecast(resort, horizon)
+    candidates = [
+        ("concierge:chat:self", my_vacation_page, "My vacation", "my-vacation", ":material/beach_access:"),
+        ("overview", overview_page, "Overview", "overview", ":material/dashboard:"),
+        ("forecast", forecast_page, "Revenue forecast", "forecast", ":material/trending_up:"),
+        ("timemachine", time_machine_page, "Time Machine", "time-machine", ":material/history:"),
+        ("tokens", token_page, "Token economy", "tokens", ":material/toll:"),
+        ("fraud", fraud_page, "Fraud center", "fraud", ":material/gpp_maybe:"),
+        ("concierge:chat:any", concierge_page, "Concierge", "concierge", ":material/support_agent:"),
+        ("concierge:chat:policy", concierge_page, "Concierge", "concierge", ":material/chat:"),
+        ("concierge:chat:test", concierge_page, "Concierge", "concierge", ":material/chat:"),
+        ("platform", platform_page, "Platform & quality", "platform", ":material/monitoring:"),
+    ]
+    pages, seen = [], set()
+    for perm, fn, title, url, icon in candidates:
+        if user.can(perm) and url not in seen:
+            seen.add(url)
+            pages.append(st.Page(fn, title=title, url_path=url, icon=icon, default=not pages))
+    return pages
 
 
 def main() -> None:
-    """Page navigation: revenue forecast and Time Machine."""
-    from time_machine_page import time_machine_page
+    st.set_page_config(page_title="ResortGPT", page_icon="🌴", layout="wide")
+    user = auth.current_user()
+    if user is None:
+        st.navigation([st.Page(login_page, title="Sign in", url_path="login")], position="hidden").run()
+        return
 
-    st.set_page_config(page_title="ResortGPT", layout="wide")
-    st.sidebar.header("ResortGPT")
-    st.navigation([
-        st.Page(revenue_page, title="Revenue forecast", default=True),
-        st.Page(time_machine_page, title="Time Machine", url_path="time-machine"),
-    ]).run()
+    with st.sidebar:
+        st.markdown(f"**{user.name}**  \n{user.role_label} · {user.scope_label}")
+        if st.button("Switch role / sign out", width="stretch"):
+            auth.sign_out()
+            st.rerun()
+        st.divider()
+    st.navigation(pages_for(user)).run()
 
 
 if __name__ == "__main__":

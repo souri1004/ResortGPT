@@ -2,21 +2,38 @@
 
 ResortGPT is a resort operations and vacation concierge project.
 
-## Run the revenue forecast demo
+## Quick start (Windows PowerShell, Python 3.11)
 
-From the repository root with Python 3.11 or later:
-
-```sh
-python -m pip install -r requirements-ui.txt
-python -m streamlit run src/resortgpt/ui/app.py
+```powershell
+.\scriptsun.ps1 setup        # .venv + pip install -e ".[dev,neural]"
+.\scriptsun.ps1 data         # synthetic GRI data -> cleaning -> curated tables + DQ report
+.\scriptsun.ps1 forecast     # D1: 90-day forecast, hidden demand, channel allocation, cancellations
+.\scriptsun.ps1 timemachine  # replays at past dates (about 30 min on a laptop)
+.\scriptsun.ps1 concierge    # D2: concierge member data + search index
+.\scriptsun.ps1 ui           # the app: http://localhost:8501
 ```
 
-Choose a fictional resort and a 30-, 60-, or 90-day horizon to explore occupancy,
-projected room revenue, and pricing or promotion opportunities. Open the
-**Daily forecast data** panel to inspect the selected dates and export them as a CSV
-file. The demo uses synthetic data and runs without a backend or credentials.
+`.\scriptsun.ps1 all` runs data -> forecast -> timemachine -> concierge -> tests in one go.
+With `make` the same targets exist (`make setup data forecast timemachine concierge ui`).
+Always start Streamlit from the venv (`.venv\Scripts\streamlit.exe`), not a global install.
 
-Run the forecast fixture tests with `python -m unittest discover -s tests`.
+### The app: one sign-in, different views per role
+
+The sign-in page is a role switcher (demo users in `configs/rbac.yaml`; design in
+`docs/UI_RBAC_DESIGN.md`). Each role gets only its pages and only its rows:
+
+| Role | Pages | Scope |
+|---|---|---|
+| Member | My vacation (token balance, tier, upgrade progress + concierge chat) | own account |
+| Support agent | Concierge on behalf of any member, with the answer trace | any member, e-mail masked |
+| Resort manager | Overview, Revenue forecast, Time Machine, Concierge (policy questions) | 3 assigned resorts |
+| Regional director | same as resort manager | all resorts in Europe |
+| Finance executive | Overview, Revenue forecast, Time Machine, Platform (cost only) | company-wide |
+| ML admin | Concierge test mode with trace, Platform & quality (models, RAG evals, MLflow, data quality) | no business data |
+
+Access is checked in the UI/service layer for the demo; a FastAPI + JWT layer is the production path.
+The teammate's original demo page is kept in `src/resortgpt/ui/demo_revenue_page.py`
+(`python -m unittest discover -s tests` still covers `forecast_demo.py`).
 
 ## AI Vacation Concierge (Domain 2)
 

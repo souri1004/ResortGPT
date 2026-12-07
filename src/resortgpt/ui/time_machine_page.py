@@ -19,9 +19,9 @@ import altair as alt  # noqa: E402
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
-BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
-COMPONENTS = {"gain_pricing": "Pricing", "gain_allocation": "Channel allocation",
-              "gain_overbooking": "Overbooking"}
+BLUE, ORANGE = "#257de0", "#f47230"
+# Overbooking is a forward-only recommendation, so it is not replayed or counted here.
+COMPONENTS = {"gain_pricing": "Pricing", "gain_allocation": "Channel allocation"}
 
 
 def _data_dir() -> Path:
@@ -83,7 +83,7 @@ def gains_chart(d: pd.DataFrame) -> alt.Chart:
         x=alt.X("week:T", title="Week starting (Saturday)"),
         y=alt.Y("usd:Q", title="Net value (USD)", axis=alt.Axis(format="$,.0f")),
         color=alt.Color("component:N", title=None,
-                        scale=alt.Scale(domain=list(COMPONENTS.values()), range=[BLUE, ORANGE, AQUA]),
+                        scale=alt.Scale(domain=list(COMPONENTS.values()), range=[BLUE, ORANGE]),
                         legend=alt.Legend(orient="top")),
         tooltip=[alt.Tooltip("week:T", title="Week of", format="%d %b %Y"),
                  alt.Tooltip("component:N", title="Recommendation"),
@@ -110,8 +110,7 @@ def headline(opp: pd.DataFrame, origin: pd.Timestamp) -> str | None:
             f"**${r['actual_cash_adr']:,.0f}**; demand supported **${r['recommended_cash_adr']:,.0f}** "
             f"({r['lost_demand']:,.0f} room-nights were turned away). That is "
             f"**{_usd(r['gain_total'])}** left on the table at one resort, in one week "
-            f"(pricing {_usd(r['gain_pricing'])}, channel mix {_usd(r['gain_allocation'])}, "
-            f"overbooking {_usd(r['gain_overbooking'])}).")
+            f"(pricing {_usd(r['gain_pricing'])}, channel mix {_usd(r['gain_allocation'])}).")
 
 
 def time_machine_page() -> None:
@@ -134,6 +133,12 @@ def time_machine_page() -> None:
     s = summary[pd.to_datetime(summary["origin"]) == origin].iloc[0]
     d = daily[pd.to_datetime(daily["origin"]) == origin]
     o = opp[pd.to_datetime(opp["origin"]) == origin]
+    user = st.session_state.get("user")
+    if user is not None and user.scope:                  # resort managers / directors: own resorts
+        allowed = set(user.scope_resorts(data["resorts"])["resort_id"])
+        d, o = d[d["resort_id"].isin(allowed)], o[o["resort_id"].isin(allowed)]
+        st.caption(f"Showing your resorts only ({user.scope_label}). Forecast error and cancellation "
+                   "figures below are portfolio-wide.")
 
     by_resort = d.groupby("resort_id")["gain_total"].sum().sort_values(ascending=False)
     labels = {"ALL": "All resorts"} | {r: names[r] for r in by_resort.index}
@@ -145,7 +150,7 @@ def time_machine_page() -> None:
         st.info(msg)
 
     st.subheader(f"Money left on the table, {origin:%d %b} - {pd.Timestamp(s['window_end']):%d %b %Y}")
-    k = st.columns(4)
+    k = st.columns(len(COMPONENTS) + 1)
     k[0].metric("Total (net)", _usd(view["gain_total"].sum()), border=True)
     for col, (c, label) in zip(k[1:], COMPONENTS.items(), strict=True):
         col.metric(label, _usd(view[c].sum()), border=True)
@@ -167,7 +172,7 @@ def time_machine_page() -> None:
     top = (o if pick == "ALL" else o[o["resort_id"] == pick]).head(10)
     st.dataframe(
         top[["name", "week", "occupancy", "lost_demand", "actual_cash_adr", "recommended_cash_adr",
-             "gain_pricing", "gain_allocation", "gain_overbooking", "gain_total"]],
+             *COMPONENTS, "gain_total"]],
         hide_index=True, width="stretch",
         column_config={
             "name": "Resort",
@@ -182,15 +187,14 @@ def time_machine_page() -> None:
 
     with st.expander("Every replay date"):
         t = summary.assign(origin=pd.to_datetime(summary["origin"]))
-        st.dataframe(t[["origin", "gain_total_usd", "gain_pricing_usd", "gain_allocation_usd",
-                        "gain_overbooking_usd", "wape_lightgbm", "wape_pickup", "coverage_p10_p90",
-                        "walked_guests"]], hide_index=True, width="stretch",
+        usd_cols = ["gain_total_usd", "gain_pricing_usd", "gain_allocation_usd"]
+        st.dataframe(t[["origin", *usd_cols, "wape_lightgbm", "wape_pickup", "coverage_p10_p90"]],
+                     hide_index=True, width="stretch",
                      column_config={
                          "origin": st.column_config.DateColumn("Date", format="DD MMM YYYY"),
                          **{c: st.column_config.NumberColumn(c.replace("_usd", "").replace("_", " "),
                                                              format="dollar")
-                            for c in ["gain_total_usd", "gain_pricing_usd", "gain_allocation_usd",
-                                      "gain_overbooking_usd"]},
+                            for c in usd_cols},
                          "wape_lightgbm": st.column_config.NumberColumn("WAPE model", format="percent"),
                          "wape_pickup": st.column_config.NumberColumn("WAPE pickup", format="percent"),
                          "coverage_p10_p90": st.column_config.NumberColumn("Coverage", format="percent"),
@@ -201,8 +205,8 @@ def time_machine_page() -> None:
             "actually requested (exchange and token guests book first, cash last).\n"
             "- **Pricing / promotion**: the recommended rate change applied to the cash rooms left, "
             "with price elasticity -1.2 (an assumption to validate with A/B tests).\n"
-            "- **Overbooking**: rooms that still ended empty after late cancellations, minus the "
-            "cost of any guest walked (1x ADR + $150).\n"
+            "- **Overbooking** is not counted: it is a recommendation for future nights only "
+            "(see Revenue forecast > Overbooking), never replayed on past dates.\n"
             "- Turned-away demand is our own booking-pace estimate. Check against the generator's "
             f"hidden truth for this window: estimated {s['lost_demand_pace']:,.0f} vs true "
             f"{s['lost_demand_truth']:,.0f} room-nights.")

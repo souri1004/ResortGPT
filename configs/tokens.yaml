@@ -1,0 +1,46 @@
+# Domain 3: Resort Token health, fraud and segments. Reads the shared curated data layer.
+
+as_of: "2026-08-31"              # same "today" as the data cutoff
+test_start: "2025-09-01"         # fraud models fit on earlier activity, scored on the last 12 months
+
+token_economics:
+  usd_per_token: 1.0             # matches configs/data.yaml -> tokens.usd_per_token
+  expiry_months: 24
+  inflow_types: [earn, purchase, refund, transfer_in]
+  outflow_types: [redeem, partner, transfer_out]
+
+fraud_rules:
+  velocity_window_hours: 24
+  velocity_max_outflows: 4           # more outflows than this in 24h = velocity alert
+  takeover_drain_pct: 0.8            # one outflow taking >= 80% of the balance ...
+  takeover_new_device: true          # ... from a device the member never used before
+  dormant_days: 365                  # silent for a year, then drains
+  dormant_drain_pct: 0.5
+  structuring_threshold_rt: 5000     # manual-review threshold (configs/data.yaml tokens.review_threshold_rt)
+  structuring_band_lower: 0.90       # redemptions in [90%, 100%) of the threshold ...
+  structuring_min_count: 3           # ... at least 3 of them within 3 days
+  structuring_window: 3D
+  ring_min_senders: 3                # a member receiving gifts from >= 3 accounts in 30 days
+  ring_window: 30D
+  partner_round_share: 0.8           # member's partner redemptions mostly round 500s to one partner
+  partner_min_txns: 4
+  farming_cancel_days: 1             # earn on a booking cancelled within a day
+  amount_zscore: 4.0                 # outflow amount vs the member's own 90-day history
+  iforest: {n_estimators: 200, contamination: 0.01, random_state: 42}
+  weights: {takeover: 60, dormant_drain: 50, structuring: 50, ring_transfer: 45,
+            partner_round: 40, point_farming: 45, velocity: 25, amount_anomaly: 20, iforest: 15}
+  alert_score: 40                    # risk score that opens a case
+
+segments:
+  k: 5
+  random_state: 42
+  campaigns:                         # suggested action per persona
+    loyal_redeemer: "Thank-you bonus on next stay; early access to peak inventory"
+    hoarder: "Expiry reminders + 'use it at a partner' offers to cut liability before breakage"
+    deal_hunter: "Time-boxed purchase bonus (watch the margin); bundle with off-peak stays"
+    dormant_owner: "Win-back: free night credit on login; flag for takeover monitoring"
+    partner_explorer: "Promote partner network and exchange; cross-sell partner experiences"
+
+paths:
+  out: data/tokens
+  reports: reports/d3

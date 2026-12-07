@@ -11,10 +11,11 @@ days left to check-in, channel, rate plan, price vs the resort norm, stay shape,
 member's own cancellation history up to S. When training "as of" date T only snapshots whose
 outcome is known by T (check-in <= T) are used.
 
-Overbooking buffer per night (only where the forecast says the night will be full):
-cancellations X = sum of Bernoulli(p_i) over the bookings holding that night; overbook
-b = floor(E[X] - z * sd[X]) so that P(X < b), the chance of having to walk a guest, stays below
-``walk_risk``. A flat-rate rule (overbook the portfolio-average cancel rate) is the baseline.
+Overbooking is a forward-looking recommendation only: it is planned for the next 90 nights from
+the bookings on the books today and is never replayed on past dates. Per night (only where the
+forecast says the night will be full): cancellations X = sum of Bernoulli(p_i) over the bookings
+holding that night; overbook b = floor(E[X] - z * sd[X]) so that P(X < b), the chance of having
+to walk a guest, stays below ``walk_risk``, capped at ``max_overbook_share`` of the units.
 """
 
 from __future__ import annotations
@@ -157,43 +158,14 @@ def nightly_cancellations(otb: pd.DataFrame, p: np.ndarray, start: pd.Timestamp,
     return g.drop(columns="day")
 
 
-def overbooking_plan(nights: pd.DataFrame, cfg: CancellationModelCfg, flat_rate: float
-                     ) -> pd.DataFrame:
-    """``nights`` needs capacity, exp_cancel, var_cancel, otb_rooms and ``full`` (forecast full)."""
+def overbooking_plan(nights: pd.DataFrame, cfg: CancellationModelCfg) -> pd.DataFrame:
+    """Rooms to overbook per future night.
+
+    ``nights`` needs capacity, exp_cancel, var_cancel and ``full`` (forecast demand >= capacity).
+    """
     z = NormalDist().inv_cdf(1 - cfg.walk_risk)
     cap_room = np.floor(nights["capacity"] * cfg.max_overbook_share)
     risk = np.floor(np.clip(nights["exp_cancel"] - z * np.sqrt(nights["var_cancel"]), 0, None))
-    flat = np.floor(nights["otb_rooms"] * flat_rate)
     out = nights.copy()
     out["overbook_risk_based"] = np.where(nights["full"], np.minimum(risk, cap_room), 0)
-    out["overbook_flat_rate"] = np.where(nights["full"], np.minimum(flat, cap_room), 0)
     return out
-
-
-def replay_overbooking(buffer: pd.Series, plan: pd.DataFrame, cfg: CancellationModelCfg
-                       ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Replay a buffer of b extra bookings taken at the origin against what happened.
-
-    * Walked guests: fewer bookings cancelled than we overbooked -> max(0, b - cancellations).
-    * Extra rooms sold: rooms freed by cancellations are normally resold to later bookers, so
-      overbooking only gains the units that still ended up empty (capacity - final sold), and
-      only if there was demand to take them -> min(b, cancellations, empty units, lost demand).
-
-    Returns (extra_sold, walks, net_usd) per night.
-    """
-    b = buffer.to_numpy(float)
-    canc = plan["actual_cancel"].to_numpy(float)
-    empty = np.clip(plan["capacity"] - plan["final_sold"], 0, None).to_numpy(float)
-    lost = plan["lost_demand"].fillna(0).to_numpy(float)
-    walks = np.clip(b - canc, 0, None)
-    extra = np.minimum.reduce([b, canc, empty, lost + empty])
-    v = plan["value_cash"].to_numpy(float)
-    net = extra * v - walks * (v * cfg.walk_cost_adr_multiple + cfg.walk_fixed_usd)
-    return extra, walks, net
-
-
-def evaluate_overbooking(plan: pd.DataFrame, cfg: CancellationModelCfg, col: str) -> dict[str, float]:
-    extra, walks, net = replay_overbooking(plan[col], plan, cfg)
-    return {"overbooked_rooms": float(plan[col].sum()), "extra_rooms_sold": float(extra.sum()),
-            "walked_guests": float(walks.sum()), "nights_with_walks": int((walks > 0).sum()),
-            "net_gain_usd": float(net.sum())}

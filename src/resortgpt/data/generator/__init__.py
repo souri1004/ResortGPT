@@ -10,7 +10,7 @@ data/labels/member_personas.parquet         hidden behaviour persona (for D3 seg
 data/labels/turned_away_demand.parquet      room-nights refused at full resorts, per payment type
                                             (true unconstrained-demand gap; never a model input)
 data/labels/holdout_cancellations.parquet   bookings on the books at the cutoff that cancel later
-                                            (scores the cancellation / overbooking model)
+                                            (scores the cancellation model)
 """
 
 from __future__ import annotations

@@ -41,20 +41,20 @@ commands at the bottom), and **Tests** are the checks that cover it.
 | Output | `data/forecast/channel_allocation.parquet`; report sections "Channel allocation" and "Allocation decisions on the highest-value nights" |
 | Tests | `test_littlewood_protects_cash_only_when_it_pays`, `test_hindsight_is_an_upper_bound`, `tests/data/test_generator.py::test_cash_is_worth_more_than_exchange` |
 
-## 4. Booking-level cancellation risk and smart overbooking
+## 4. Booking-level cancellation risk and smart overbooking (future nights only)
 | | Files |
 |---|---|
-| Code | `src/resortgpt/forecast/cancellation.py` (snapshots of the books, LightGBM classifier, calibration, overbooking buffer and replay), `pipeline.py` (`cancellation_step`) |
+| Code | `src/resortgpt/forecast/cancellation.py` (snapshots of the books, LightGBM classifier, calibration, overbooking buffer for the next 90 nights; never replayed on past dates), `pipeline.py` (`cancellation_step`) |
 | Data generation | `configs/data.yaml` → `cancellation` (rate plans, member propensity), `generator/members.py` (hidden `_cancel_propensity`), `generator/bookings.py` (`rate_plan`, holds until cancel date), `generator/__init__.py` → `data/labels/holdout_cancellations.parquet` |
 | Config | `configs/forecast.yaml` → `cancellation` |
-| Output | `data/forecast/overbooking_plan.parquet`; report sections "Booking-level cancellation risk", "Calibration", "Risk-based overbooking" |
-| Tests | `test_cancellation_model_beats_flat_rate_out_of_time`, `test_overbooking_replay_rules`, `tests/data/test_generator.py::test_rate_plans_and_cancellation_signals`, `test_cancelled_bookings_held_inventory` |
+| Output | `data/forecast/overbooking_plan.parquet`; report sections "Booking-level cancellation risk", "Calibration", "Overbooking plan for the next 90 nights"; UI: Revenue forecast > Overbooking tab |
+| Tests | `test_cancellation_model_beats_flat_rate_out_of_time`, `test_overbooking_plan_is_forward_only_and_safe`, `tests/data/test_generator.py::test_rate_plans_and_cancellation_signals`, `test_cancelled_bookings_held_inventory` |
 
 ## 5. Time Machine: "what if GRI had used our system last year?"
 | | Files |
 |---|---|
-| Code | `src/resortgpt/forecast/timemachine.py` (cut the data back to a past date, retrain everything, replay the next 90 days in dollars), reusing `engine.py`, `unconstrained.py`, `allocation.py`, `cancellation.py`, `recommend.py` |
-| UI | `src/resortgpt/ui/time_machine_page.py` (date slider, forecast vs actual, $ left on the table, top opportunities); `src/resortgpt/ui/app.py` (adds page navigation; the teammate's revenue page is unchanged) |
+| Code | `src/resortgpt/forecast/timemachine.py` (cut the data back to a past date, retrain everything, replay the next 90 days in dollars: pricing + channel allocation; overbooking is not replayed), reusing `engine.py`, `unconstrained.py`, `allocation.py`, `cancellation.py` (model check only), `recommend.py` |
+| UI | `src/resortgpt/ui/time_machine_page.py` (date slider, forecast vs actual, $ left on the table, top opportunities; filtered to the user's resorts) |
 | Config | `configs/forecast.yaml` → `time_machine` |
 | Output | `data/forecast/time_machine/daily.parquet`, `summary.parquet`, `opportunities.parquet` |
 | Tests | `test_time_machine_replay` |
@@ -73,8 +73,26 @@ commands at the bottom), and **Tests** are the checks that cover it.
 | Config | `configs/forecast.yaml` → `mlflow` |
 | Output | `mlruns/mlflow.db`, `mlruns/artifacts/` |
 
-## 8. Teammate's dashboard (not written by me; only `app.py` navigation changed)
-`src/resortgpt/ui/app.py` (revenue page), `src/resortgpt/ui/forecast_demo.py`, `tests/test_forecast_demo.py`
+## 8. AI Vacation Concierge (D2, RAG + agents; written by another developer)
+| | Files |
+|---|---|
+| Code | `src/resortgpt/concierge/` (`service.py` entry point, `tools.py` member/resort tools, `ingest/indexer.py`, `retrieve/`, agents, guardrails), `src/resortgpt/data/build_concierge_data.py` |
+| Config / content | `configs/concierge.yaml`, `configs/loyalty.yaml`, `configs/prompts/`, `data/docs/`, `data/reference/` |
+| Output | `data/curated/members.csv`, `availability_forecast.csv`, `data/index/` |
+| UI | standalone `app/concierge_ui.py`; inside the main app: `src/resortgpt/ui/views/concierge.py` |
+| Tests / evals | `tests/concierge/`, `evals/rag/run_eval.py` → `evals/rag/results.json` |
+
+## 9. The app: one sign-in, role-based pages (RBAC)
+| | Files |
+|---|---|
+| Entry point | `src/resortgpt/ui/app.py` (demo sign-in / role switcher, builds the page menu from the role's permissions) |
+| Access control | `configs/rbac.yaml` (roles, permissions, demo users, PII masking), `src/resortgpt/ui/auth.py` (`User.can`, `scope_resorts`, `require`, `mask`) |
+| Data loading | `src/resortgpt/ui/data.py` (cached readers for D1 outputs, holdout check, metrics, RAG evals, MLflow runs) |
+| Pages | `ui/views/overview.py` (KPIs + top actions with $), `views/forecast.py` (real D1 forecast, allocation, overbooking, staffing, accuracy, SHAP), `views/concierge.py` (My vacation + staff concierge), `views/platform.py` (models, RAG evals, cost, MLflow, data quality), `ui/time_machine_page.py`, `views/charts.py` |
+| Design | `docs/UI_RBAC_DESIGN.md` |
+
+## 10. Teammate's demo dashboard (kept, not in the menu)
+`src/resortgpt/ui/demo_revenue_page.py` (original revenue page, runs on its own), `src/resortgpt/ui/forecast_demo.py`, `tests/test_forecast_demo.py`
 
 ## Commands
 | Task | Windows (`scripts/run.ps1`) | make |
@@ -82,6 +100,7 @@ commands at the bottom), and **Tests** are the checks that cover it.
 | Data: generate + clean + report | `.\scripts\run.ps1 data` | `make data` |
 | D1: forecast, hidden demand, allocation, cancellation, report, MLflow | `.\scripts\run.ps1 forecast` | `make forecast` |
 | Time Machine replays | `.\scripts\run.ps1 timemachine` | `make timemachine` |
-| Dashboard | `.\scripts\run.ps1 ui` | `make ui` |
+| Concierge data + search index | `.\scripts\run.ps1 concierge` | `make concierge` |
+| App (all roles) | `.\scripts\run.ps1 ui` | `make ui` |
 | MLflow UI | `.\scripts\run.ps1 mlflow-ui` | `make mlflow-ui` |
 | Tests / lint | `.\scripts\run.ps1 test`, `lint` | `make test`, `make lint` |

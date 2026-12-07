@@ -234,7 +234,6 @@ def load_data_config(
     return DataConfig(**raw)
 
 
-<<<<<<< HEAD
 # --------------------------------------------------------------------------- forecast (D1)
 class Unconstrained(BaseModel):
     close_occupancy: float
@@ -248,8 +247,6 @@ class CancellationModelCfg(BaseModel):
     lightgbm: dict[str, Any]
     walk_risk: float
     max_overbook_share: float
-    walk_cost_adr_multiple: float
-    walk_fixed_usd: float
 
 
 class TimeMachineCfg(BaseModel):
@@ -322,7 +319,8 @@ def load_forecast_config(
     if overrides:
         raw = _deep_update(raw, overrides)
     return ForecastConfig(**raw)
-=======
+
+
 # ======================================================================= concierge (Domain 2)
 # A light dict-based loader for configs/concierge.yaml: Config.get_in(...) for nested values and
 # Config.path(...) for paths under `paths:`, resolved against the project root.
@@ -376,4 +374,3 @@ class Config(dict):
 
 def load_config(path: str | Path = "configs/concierge.yaml", overrides: dict[str, Any] | None = None) -> Config:
     return Config(deep_merge(load_yaml(path), overrides))
->>>>>>> 35cfad0f4b4646839097a391bf4e3f13046c0a25

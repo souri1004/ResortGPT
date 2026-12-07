@@ -319,7 +319,10 @@ def run(dcfg: DataConfig, fcfg: ForecastConfig, prophet: bool | None = None) -> 
 def cancellation_step(dcfg: DataConfig, fcfg: ForecastConfig, cur: dict[str, pd.DataFrame],
                       labels: dict[str, pd.DataFrame], live: pd.DataFrame, res: Result
                       ) -> pd.DataFrame:
-    """Out-of-time test of the cancellation model, then the overbooking plan for the holdout."""
+    """Out-of-time test of the cancellation model, then the overbooking plan for the next 90 nights.
+
+    Overbooking is a forward recommendation only; it is not replayed on what happened.
+    """
     cc = fcfg.cancellation
     b, cutoff = cur["bookings"], pd.Timestamp(dcfg.dates.cutoff)
     rids = list(cur["resorts"].sort_values("resort_id")["resort_id"])
@@ -341,7 +344,6 @@ def cancellation_step(dcfg: DataConfig, fcfg: ForecastConfig, cur: dict[str, pd.
 
     # (b) live: model as of the cutoff scores every booking on the books for the next 90 days.
     model = C.fit_as_of(b, cutoff, start, cc, rids)
-    flat_rate = float(C.training_rows(b, cutoff, start, cc, rids)["label"].mean())
     otb = C.snapshot(b, cutoff, fcfg.horizon_days, rids)
     late = labels.get("holdout_cancellations")
     otb["label"] = otb["booking_id"].isin(late["booking_id"]).astype(int) if late is not None else 0
@@ -352,26 +354,20 @@ def cancellation_step(dcfg: DataConfig, fcfg: ForecastConfig, cur: dict[str, pd.
                 C.channel_base_rates(C.training_rows(b, cutoff, start, cc, rids))).to_numpy())])
     nights = C.nightly_cancellations(otb, p, cutoff, fcfg.horizon_days)
     plan = live[["resort_id", "date", "capacity", "value_cash", "own_p50", "exchange_p50",
-                 "tokens_p50", "cash_p50"]].merge(nights, on=["resort_id", "date"], how="left")
-    plan[["otb_rooms", "exp_cancel", "var_cancel", "actual_cancel"]] = \
-        plan[["otb_rooms", "exp_cancel", "var_cancel", "actual_cancel"]].fillna(0)
+                 "tokens_p50", "cash_p50"]].merge(nights.drop(columns="actual_cancel"),
+                                                  on=["resort_id", "date"], how="left")
+    cols = ["otb_rooms", "exp_cancel", "var_cancel"]
+    plan[cols] = plan[cols].fillna(0)
     demand = plan[["own_p50", "exchange_p50", "tokens_p50", "cash_p50"]].sum(axis=1)
     plan["full"] = demand >= plan["capacity"]
-    plan = C.overbooking_plan(plan, cc, flat_rate)
-    if "rooms_cash" in live:
-        truth = pd.DataFrame({
-            "resort_id": live["resort_id"], "date": live["date"],
-            "final_sold": sum(live[f"rooms_{q}"] for q in dcfg.payment_types),
-            "lost_demand": sum(live[f"ta_{q}"].fillna(0) if f"ta_{q}" in live else 0
-                               for q in CHANNELS)})
-        plan = plan.merge(truth, on=["resort_id", "date"], how="left")
-        rows = [{"policy": name, **C.evaluate_overbooking(plan, cc, col)}
-                for name, col in [("risk_based", "overbook_risk_based"),
-                                  ("flat_rate", "overbook_flat_rate")]]
-        res.tables["overbooking"] = pd.DataFrame(rows).round(0)
-        res.metrics |= {"overbook_net_gain_usd": rows[0]["net_gain_usd"],
-                        "overbook_flat_net_gain_usd": rows[1]["net_gain_usd"],
-                        "overbook_walks": rows[0]["walked_guests"]}
+    plan = C.overbooking_plan(plan, cc)
+    ob = plan[plan["overbook_risk_based"] > 0]
+    res.tables["overbooking"] = pd.DataFrame([{
+        "nights_expected_full": int(plan["full"].sum()), "nights_overbooked": len(ob),
+        "rooms_overbooked": float(ob["overbook_risk_based"].sum()),
+        "expected_cancellations_on_those_nights": round(float(ob["exp_cancel"].sum()), 1)}])
+    res.metrics |= {"overbook_rooms_planned": float(ob["overbook_risk_based"].sum()),
+                    "overbook_nights_planned": len(ob)}
     oot = res.tables["cancel_oot"].iloc[0]
     res.metrics |= {"cancel_oot_auc": oot["auc"], "cancel_oot_auc_flat": oot["auc_flat_by_channel"],
                     "cancel_oot_brier": oot["brier"]}
@@ -512,13 +508,11 @@ def _report(dcfg, fcfg, res: Result, live, alloc, staff, engine, figs, n_train, 
     if "overbooking" in t:
         cc = fcfg.cancellation
         secs.append(Section(
-            "Risk-based overbooking on the holdout",
-            "Only nights the forecast expects to fill are overbooked. Buffer = floor(E[cancelled "
-            f"room-nights] - z x sd), so the chance of walking a guest stays under {cc.walk_risk:.0%};"
-            f" capped at {cc.max_overbook_share:.0%} of units. Replayed on what happened: extra guests "
-            "come from turned-away demand; a guest is walked when final occupancy plus extras "
-            f"exceeds capacity (cost = {cc.walk_cost_adr_multiple:g}x ADR + ${cc.walk_fixed_usd:.0f}). "
-            "Baseline: overbook the portfolio-average cancel rate on the same nights.",
+            "Overbooking plan for the next 90 nights",
+            "A forward recommendation only (not replayed on past dates). Only nights the forecast "
+            "expects to fill are overbooked. Buffer = floor(E[cancelled room-nights] - z x sd) from "
+            "each booking's cancellation probability, so the chance of walking a guest stays under "
+            f"{cc.walk_risk:.0%}; capped at {cc.max_overbook_share:.0%} of units.",
             t["overbooking"]))
     secs.append(Section(
         "Recommended actions (pricing and promotion)",

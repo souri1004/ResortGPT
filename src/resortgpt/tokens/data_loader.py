@@ -1,110 +1,82 @@
+"""Domain 3 data: the token ledger and members from the shared curated layer.
 
-from pathlib import Path
+Every domain reads the same cleaned tables (``python -m resortgpt.data.pipeline all``):
+``token_txn``, ``members``, ``bookings``. Hidden labels in ``data/labels`` are loaded separately
+and used only to score the models, never as features.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
 import pandas as pd
 
-# Project directories
-ROOT = Path(__file__).resolve().parents[3]
-RAW = ROOT / "data" / "raw"
-LABELS = ROOT / "data" / "labels"
+from resortgpt.common.config import DataConfig, load_data_config, load_yaml, project_root
 
 
-def load_data():
-    """Load all Domain 3 datasets."""
-
-    transactions = pd.read_csv(RAW / "fact_token_transactions.csv")
-    customers = pd.read_csv(RAW / "dim_customers.csv")
-    calendar = pd.read_csv(RAW / "dim_calendar.csv")
-    properties = pd.read_csv(RAW / "dim_properties_partners.csv")
-
-    fraud_labels = pd.read_csv(LABELS / "txn_fraud_ground_truth.csv")
-    persona_labels = pd.read_csv(LABELS / "customer_persona_ground_truth.csv")
-
-    return transactions, customers, calendar, properties, fraud_labels, persona_labels
+def load_config() -> dict:
+    return load_yaml(project_root() / "configs" / "tokens.yaml")
 
 
-def clean_data(data):
-    """Clean transaction and customer datasets."""
-
-    transactions, customers, calendar, properties, fraud_labels, persona_labels = data
-
-    original_rows = len(transactions)
-
-    # Remove exact duplicate transactions
-    transactions = transactions.drop_duplicates(
-        subset="txn_id", keep="first"
-    ).copy()
-
-    # Convert date columns
-    transactions["timestamp"] = pd.to_datetime(
-        transactions["timestamp"], errors="coerce"
-    )
-
-    customers["join_date"] = pd.to_datetime(
-        customers["join_date"], errors="coerce"
-    )
-
-    calendar["date"] = pd.to_datetime(
-        calendar["date"], errors="coerce"
-    )
-
-    # Handle optional missing values
-    transactions["channel"] = transactions["channel"].fillna("Unknown")
-    transactions["entity_id"] = transactions["entity_id"].fillna("Unknown")
-    customers["home_region"] = customers["home_region"].fillna("Unknown")
-    calendar["holiday_name"] = calendar["holiday_name"].fillna("No Holiday")
-
-    # Check that transaction labels match cleaned transactions
-    eval_data = transactions.merge(
-        fraud_labels[["txn_id", "is_fraud", "fraud_type"]],
-        on="txn_id",
-        how="left",
-        validate="one_to_one"
-    )
-
-    return (
-        transactions, customers, calendar, properties,
-        fraud_labels, persona_labels, eval_data, original_rows
-    )
+@dataclass
+class TokenData:
+    tx: pd.DataFrame          # one row per ledger entry, with signed amount and running balance
+    members: pd.DataFrame     # one row per member, with current balance
+    bookings: pd.DataFrame
+    as_of: pd.Timestamp
 
 
-def main():
-    print("\nLOADING DATA...")
-
-    data = load_data()
-    cleaned = clean_data(data)
-
-    (transactions, customers, calendar, properties,
-     fraud_labels, persona_labels, eval_data, original_rows) = cleaned
-
-    print("\n========== DATA SUMMARY ==========")
-
-    print("Original transactions:", original_rows)
-    print("Clean transactions:", len(transactions))
-    print("Duplicates removed:", original_rows - len(transactions))
-
-    print("Customers:", len(customers))
-    print("Calendar records:", len(calendar))
-    print("Properties:", len(properties))
-
-    print("\nTransaction types:")
-    print(transactions["txn_type"].value_counts())
-
-    print("\nFraud label distribution:")
-    print(fraud_labels["is_fraud"].value_counts())
-
-    print("\nMissing values after cleaning:")
-    print(transactions.isnull().sum())
-
-    print("\nUnmatched fraud labels:", eval_data["is_fraud"].isna().sum())
-
-    print("\nCurrent outstanding token balance:")
-    liability = customers["current_token_balance"].sum()
-    print(f"{liability:,.0f} RT")
-
-    print(f"USD liability: ${liability * 0.05:,.2f}")
-
-    print("\nDATA PIPELINE COMPLETED SUCCESSFULLY!")
+def load_data(cfg: dict | None = None, dcfg: DataConfig | None = None) -> TokenData:
+    cfg = cfg or load_config()
+    dcfg = dcfg or load_data_config()
+    cur = dcfg.p.curated
+    tx = pd.read_parquet(cur / "token_txn.parquet")
+    members = pd.read_parquet(cur / "members.parquet")
+    bookings = pd.read_parquet(cur / "bookings.parquet",
+                               columns=["booking_id", "member_id", "booking_date", "cancel_date", "status"])
+    as_of = pd.Timestamp(cfg["as_of"])
+    ledger = prepare_ledger(tx, cfg, as_of, pd.Timestamp(dcfg.dates.history_start))
+    return TokenData(ledger, _member_balances(members, ledger, cfg), bookings, as_of)
 
 
-if __name__ == "__main__":
-    main()
+def prepare_ledger(tx: pd.DataFrame, cfg: dict, as_of: pd.Timestamp, start: pd.Timestamp) -> pd.DataFrame:
+    """Signed amounts and each member's balance before/after every entry."""
+    te = cfg["token_economics"]
+    # The wallet ledger starts with each member's opening balance at the history start; older
+    # booking-linked rows sit outside it and would make balances negative.
+    tx = tx[(tx["ts"] >= start) & (tx["ts"] < as_of + pd.Timedelta(days=1))].copy()
+    tx["type"] = tx["type"].astype(str).str.strip().str.lower()
+    sign = np.where(tx["type"].isin(te["inflow_types"]), 1,
+                    np.where(tx["type"].isin(te["outflow_types"]) | (tx["type"] == "expire"), -1, 0))
+    tx["signed_rt"] = sign * tx["amount_rt"]
+    tx = tx.sort_values(["member_id", "ts", "txn_id"], kind="stable").reset_index(drop=True)
+    tx["balance_after"] = tx.groupby("member_id")["signed_rt"].cumsum()
+    tx["balance_before"] = tx["balance_after"] - tx["signed_rt"]
+    tx["is_outflow"] = tx["type"].isin(te["outflow_types"])
+    tx["usd_value"] = tx["usd_value"].fillna(tx["amount_rt"] * te["usd_per_token"])
+    return tx
+
+
+def _member_balances(members: pd.DataFrame, tx: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+    te = cfg["token_economics"]
+    last = tx.groupby("member_id").agg(balance_rt=("balance_after", "last"), last_txn=("ts", "max"))
+    m = members.set_index("member_id").join(last)
+    m["balance_rt"] = m["balance_rt"].fillna(0).clip(lower=0)
+    m["balance_usd"] = m["balance_rt"] * te["usd_per_token"]
+    return m.reset_index()
+
+
+def load_labels(dcfg: DataConfig | None = None) -> dict[str, pd.DataFrame]:
+    """Hidden truth (scoring only)."""
+    lab = (dcfg or load_data_config()).p.labels
+    return {"fraud": pd.read_parquet(lab / "fraud_labels.parquet"),
+            "personas": pd.read_parquet(lab / "member_personas.parquet")}
+
+
+def txn_fraud_truth(tx: pd.DataFrame, fraud: pd.DataFrame) -> pd.Series:
+    """1 if a ledger entry is labelled fraud (directly, or as an earn on a farmed booking)."""
+    by_txn = fraud[fraud["entity_type"] == "txn"].set_index("entity_id")["fraud_type"]
+    by_booking = fraud[fraud["entity_type"] == "booking"].set_index("entity_id")["fraud_type"]
+    t = tx["txn_id"].map(by_txn)
+    return t.fillna(tx["booking_id"].map(by_booking))

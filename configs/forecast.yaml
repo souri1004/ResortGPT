@@ -28,7 +28,7 @@ unconstrained:
   close_occupancy: 1.0         # a night is closed once this share of its units is held
   min_curve_share: 0.05        # floor on the booking-pace share (caps one stay at 20 requests)
 
-cancellation:                  # booking-level cancellation risk + overbooking
+cancellation:                  # booking-level cancellation risk + overbooking plan (future nights only)
   snapshot_step_days: 14       # one training snapshot of the books every 2 weeks
   max_days_ahead: 120          # rows: bookings checking in within 120 days of the snapshot
   train_start: "2024-01-01"
@@ -36,8 +36,6 @@ cancellation:                  # booking-level cancellation risk + overbooking
              subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.8, verbose: -1}
   walk_risk: 0.05              # accept at most a 5% chance of walking a guest on a night
   max_overbook_share: 0.10     # never overbook more than 10% of a resort's units
-  walk_cost_adr_multiple: 1.0  # walking a guest: pay for a room elsewhere (1x ADR) ...
-  walk_fixed_usd: 150          # ... plus compensation and transport
 
 time_machine:                  # replays of the whole system at past dates (UI: Time Machine page)
   start: "2025-01-01"

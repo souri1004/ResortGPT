@@ -3,8 +3,9 @@
 Pick a past date T. The data is cut back to exactly what was known at the end of T (bookings
 made later vanish, later cancellations are unknown, actuals stop at T); every model is retrained
 on that view and produces the same outputs as the live system - 90-day forecast, channel limits,
-pricing / promotion actions, cancellation-risk overbooking. Then the 90 days that followed are
-replayed to put a dollar figure on each recommendation.
+pricing / promotion actions, booking-level cancellation risk. Then the 90 days that followed are
+replayed to put a dollar figure on the pricing and channel-allocation recommendations.
+Overbooking is a forward-only recommendation and is deliberately not replayed here.
 
 "What actually happened" at sold-out nights comes from our own pace-based unconstrained-demand
 estimate on the full history (works on real data); the generator's hidden truth is only shown
@@ -97,13 +98,10 @@ def replay(w: World, origin: str | pd.Timestamp) -> dict[str, pd.DataFrame | dic
     cc = fcfg.cancellation
     rids = list(ctx.resorts["resort_id"])
     cmodel = C.fit_as_of(past["bookings"], T, pd.Timestamp(cc.train_start), cc, rids)
-    flat_rate = float(C.training_rows(past["bookings"], T, pd.Timestamp(cc.train_start), cc,
-                                      rids)["label"].mean())
     otb = C.snapshot(past["bookings"], T, H, rids)
     full_status = w.cur["bookings"].set_index("booking_id")["status"]
     otb["label"] = (otb["booking_id"].map(full_status) == "cancelled").astype(int)
-    p_cancel = cmodel.predict(otb)
-    nights = C.nightly_cancellations(otb, p_cancel, T, H)
+    p_cancel = cmodel.predict(otb)            # scored only as a model check, no overbooking replay
 
     # 2. What actually happened over the next 90 days.
     days = np.arange(ctx.cutoff_day + 1, ctx.cutoff_day + 1 + H)
@@ -111,10 +109,7 @@ def replay(w: World, origin: str | pd.Timestamp) -> dict[str, pd.DataFrame | dic
     df = (live.merge(alloc.drop(columns=["capacity"]), on=["resort_id", "date"])
           .merge(actions[["resort_id", "date", "action", "change", "gain_usd"]]
                  .rename(columns={"gain_usd": "expected_gain_usd"}), on=["resort_id", "date"])
-          .merge(act, on=["resort_id", "date"], how="left")
-          .merge(nights, on=["resort_id", "date"], how="left"))
-    df[["otb_rooms", "exp_cancel", "var_cancel", "actual_cancel"]] = \
-        df[["otb_rooms", "exp_cancel", "var_cancel", "actual_cancel"]].fillna(0)
+          .merge(act, on=["resort_id", "date"], how="left"))
     ok = df["actual_occ"].notna()                       # outage nights are not scored
     cap = df["capacity"].to_numpy(float)
 
@@ -133,15 +128,9 @@ def replay(w: World, origin: str | pd.Timestamp) -> dict[str, pd.DataFrame | dic
     df["gain_pricing"] = np.where(ok, priced - v * np.minimum(k, dc), 0)
     df["recommended_cash_adr"] = df["actual_cash_adr"] * (1 + ch)
 
-    # 3c. Risk-based overbooking on nights forecast to fill.
-    df["full"] = df[["own_p50", "exchange_p50", "tokens_p50", "cash_p50"]].sum(axis=1) >= cap
-    df = C.overbooking_plan(df, cc, flat_rate)
-    df["final_sold"] = sum(df[f"act_{p}"] for p in pts)
+    # Overbooking is a forward-only recommendation: it is not replayed on past dates.
     df["lost_demand"] = df["lost_demand_pace"]
-    _, walks, net = C.replay_overbooking(df["overbook_risk_based"], df, cc)
-    df["walks"] = np.where(ok, walks, 0)
-    df["gain_overbooking"] = np.where(ok, net, 0)
-    df["gain_total"] = df["gain_allocation"] + df["gain_pricing"] + df["gain_overbooking"]
+    df["gain_total"] = df["gain_allocation"] + df["gain_pricing"]
     df["origin"] = T
 
     # 4. Scorecard.
@@ -158,12 +147,9 @@ def replay(w: World, origin: str | pd.Timestamp) -> dict[str, pd.DataFrame | dic
         "coverage_p10_p90": cov["coverage_p10_p90"],
         "gain_pricing_usd": float(s["gain_pricing"].sum()),
         "gain_allocation_usd": float(s["gain_allocation"].sum()),
-        "gain_overbooking_usd": float(s["gain_overbooking"].sum()),
         "gain_total_usd": float(s["gain_total"].sum()),
         "raise_rate_nights": int((s["action"] == "raise_rate").sum()),
         "promote_nights": int((s["action"] == "promote").sum()),
-        "overbooked_rooms": float(s["overbook_risk_based"].sum()),
-        "walked_guests": float(s["walks"].sum()),
         "cancel_auc": float(C.classification_scores(otb_y, p_cancel, p_cancel)["auc"])
         if 0 < otb_y.sum() < len(otb_y) else np.nan,
         "cancel_expected": float(p_cancel.sum()), "cancel_actual": int(otb_y.sum()),
@@ -171,9 +157,9 @@ def replay(w: World, origin: str | pd.Timestamp) -> dict[str, pd.DataFrame | dic
         "lost_demand_truth": float(s["lost_demand_truth"].sum()),
         "runtime_s": time.perf_counter() - t_start,
     }
-    log.info("time machine %s: total $%.0f (pricing %.0f, allocation %.0f, overbooking %.0f) in %.0fs",
+    log.info("time machine %s: total $%.0f (pricing %.0f, allocation %.0f) in %.0fs",
              summary["origin"], summary["gain_total_usd"], summary["gain_pricing_usd"],
-             summary["gain_allocation_usd"], summary["gain_overbooking_usd"], summary["runtime_s"])
+             summary["gain_allocation_usd"], summary["runtime_s"])
     return {"daily": df, "summary": summary, "opportunities": opportunities(df, ctx.resorts)}
 
 
@@ -187,7 +173,7 @@ def opportunities(df: pd.DataFrame, resorts: pd.DataFrame, top: int = 25) -> pd.
         nights_raise=("raise_n", "sum"), actual_cash_adr=("adr_now", "mean"),
         recommended_cash_adr=("adr_rec", "mean"), occupancy=("actual_occ", "mean"),
         lost_demand=("lost_demand", "sum"), gain_pricing=("gain_pricing", "sum"),
-        gain_allocation=("gain_allocation", "sum"), gain_overbooking=("gain_overbooking", "sum"),
+        gain_allocation=("gain_allocation", "sum"),
         gain_total=("gain_total", "sum"))
     g = g.reset_index().merge(resorts[["resort_id", "name", "region"]], on="resort_id")
     num = g.select_dtypes("number").columns
@@ -209,9 +195,8 @@ def precompute(dcfg: DataConfig, fcfg: ForecastConfig, dates: list | None = None
         keep = ["origin", "resort_id", "date", "h", "capacity", "occ_p10", "occ_p50", "occ_p90",
                 "occ_pickup", "occ_seasonal_naive", "actual_occ", "action", "change",
                 "actual_cash_adr", "recommended_cash_adr", "protect_cash", "release_tokens",
-                "release_exchange", "owner_hold", "overbook_risk_based", "exp_cancel",
-                "actual_cancel", "walks", "lost_demand_pace", "lost_demand_truth",
-                "gain_pricing", "gain_allocation", "gain_overbooking", "gain_total",
+                "release_exchange", "owner_hold", "lost_demand_pace", "lost_demand_truth",
+                "gain_pricing", "gain_allocation", "gain_total",
                 *[f"act_unc_{p}" for p in CHANNELS], *[f"{p}_p50" for p in CHANNELS]]
         daily.append(r["daily"][keep])
         summ.append(r["summary"])
@@ -224,6 +209,7 @@ def precompute(dcfg: DataConfig, fcfg: ForecastConfig, dates: list | None = None
         if path.exists():
             old = pd.read_parquet(path)
             old = old[~pd.to_datetime(old["origin"]).isin(done)]
+            old = old[old.columns.intersection(df.columns)]  # drop columns no longer produced
             df = pd.concat([old, df], ignore_index=True)
         write_parquet(df.sort_values("origin", kind="stable"), out_dir, name)
     summary = pd.read_parquet(out_dir / "summary.parquet")

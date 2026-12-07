@@ -1,0 +1,42 @@
+# Who can see what in the ResortGPT app (see docs/UI_RBAC_DESIGN.md).
+# The role decides which pages/features; the scope decides which rows (resorts / regions / member).
+# Demo only: enforced in the UI/service layer. Production: JWT + FastAPI checks on every route.
+
+roles:
+  member:
+    label: Member
+    permissions: [concierge:chat:self, wallet:read:self]
+  support_agent:
+    label: Support agent
+    permissions: [concierge:chat:any, concierge:trace, member:read:masked]
+  resort_manager:
+    label: Resort manager
+    permissions: [overview:read, forecast:read, timemachine:read, concierge:chat:policy]
+    scope: resorts
+  regional_director:
+    label: Regional director
+    permissions: [overview:read, forecast:read, timemachine:read, concierge:chat:policy]
+    scope: regions
+  fraud_analyst:
+    label: Fraud analyst
+    permissions: [tokens:read, fraud:read, fraud:act]
+  finance_exec:
+    label: Finance executive
+    permissions: [overview:read, forecast:read, timemachine:read, tokens:read, tokens:whatif,
+                  fraud:read:summary, platform:read:cost]
+  ml_admin:
+    label: ML / platform admin
+    permissions: [platform:read, concierge:trace, concierge:chat:test]
+
+pii:
+  masked_for: [support_agent, resort_manager, regional_director, finance_exec, ml_admin]
+
+# One demo user per role (the login page is a role switcher; no passwords in the demo).
+demo_users:
+  - {user_id: u-member, name: Rahul Mehta, role: member, member_id: M1002}
+  - {user_id: u-support, name: Dana Brooks, role: support_agent}
+  - {user_id: u-manager, name: Kai Nakamura, role: resort_manager, resorts: [R001, R002, R003]}
+  - {user_id: u-director, name: Elena Rossi, role: regional_director, regions: [Europe]}
+  - {user_id: u-fraud, name: Omar Haddad, role: fraud_analyst}
+  - {user_id: u-finance, name: Marcus Lee, role: finance_exec}
+  - {user_id: u-mladmin, name: Priya Shah, role: ml_admin}

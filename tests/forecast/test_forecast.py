@@ -149,15 +149,18 @@ def test_cancellation_model_beats_flat_rate_out_of_time(pipeline_run):
     assert abs(s["predicted_cancel_rate"] - s["actual_cancel_rate"]) < 0.02
 
 
-def test_overbooking_replay_rules():
-    fcfg = load_forecast_config()
-    plan = pd.DataFrame({"capacity": [100, 100, 100], "final_sold": [97, 100, 90],
-                         "actual_cancel": [5, 1, 8], "lost_demand": [20, 20, 0],
-                         "value_cash": [400.0, 400.0, 400.0]})
-    extra, walks, net = C.replay_overbooking(pd.Series([4, 3, 5]), plan, fcfg.cancellation)
-    assert extra.tolist() == [3, 0, 5]      # only units that ended empty are gained
-    assert walks.tolist() == [0, 2, 0]      # 3 overbooked, 1 cancelled -> 2 walked
-    assert net[1] < 0
+def test_overbooking_plan_is_forward_only_and_safe():
+    """Buffer only on nights forecast to fill, below expected cancellations, capped at 10%."""
+    cc = load_forecast_config().cancellation
+    nights = pd.DataFrame({"capacity": [100, 100, 100, 50], "exp_cancel": [12.0, 12.0, 1.0, 30.0],
+                           "var_cancel": [9.0, 9.0, 0.9, 20.0], "full": [True, False, True, True]})
+    plan = C.overbooking_plan(nights, cc)
+    b = plan["overbook_risk_based"].tolist()
+    assert b[0] == 7            # floor(12 - 1.645 * 3)
+    assert b[1] == 0            # not expected to fill: no overbooking
+    assert b[2] == 0            # too few expected cancellations to be safe
+    assert b[3] == 5            # capped at 10% of 50 units
+    assert not hasattr(C, "replay_overbooking")     # never replayed on past outcomes
 
 
 def test_time_machine_replay(pipeline_run, tmp_path):
@@ -171,7 +174,6 @@ def test_time_machine_replay(pipeline_run, tmp_path):
     d, s = r["daily"], r["summary"]
     assert d["date"].min() == pd.Timestamp("2025-11-02") and d["date"].nunique() == 90
     assert s["wape_lightgbm"] < s["wape_seasonal_naive"]
-    assert s["walked_guests"] <= 0.05 * max(s["overbooked_rooms"], 1) + 1
-    assert abs(s["gain_total_usd"] - (s["gain_pricing_usd"] + s["gain_allocation_usd"]
-                                      + s["gain_overbooking_usd"])) < 1
+    assert abs(s["gain_total_usd"] - (s["gain_pricing_usd"] + s["gain_allocation_usd"])) < 1
+    assert not any("overbook" in k or "walk" in k for k in [*s, *d.columns])
     assert not r["opportunities"].empty
