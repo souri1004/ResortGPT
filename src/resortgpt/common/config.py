@@ -6,7 +6,9 @@ pydantic so a typo fails fast instead of silently producing odd data.
 
 from __future__ import annotations
 
+import copy
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -222,3 +224,58 @@ def load_data_config(
     if overrides:
         raw = _deep_update(raw, overrides)
     return DataConfig(**raw)
+
+
+# ======================================================================= concierge (Domain 2)
+# A light dict-based loader for configs/concierge.yaml: Config.get_in(...) for nested values and
+# Config.path(...) for paths under `paths:`, resolved against the project root.
+
+
+@lru_cache(maxsize=1)
+def project_root() -> Path:
+    """The folder that holds pyproject.toml (works from any working directory)."""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "pyproject.toml").exists():
+            return parent
+    return Path.cwd()
+
+
+def load_yaml(path: str | Path) -> dict[str, Any]:
+    p = Path(path)
+    if not p.is_absolute():
+        p = project_root() / p
+    with p.open(encoding="utf-8") as fh:
+        return yaml.safe_load(fh) or {}
+
+
+def deep_merge(base: dict[str, Any], overrides: dict[str, Any] | None) -> dict[str, Any]:
+    out = copy.deepcopy(base)
+    for key, value in (overrides or {}).items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+class Config(dict):
+    """A dict with helpers for nested access and path resolution."""
+
+    def get_in(self, *keys: str, default: Any = None) -> Any:
+        node: Any = self
+        for key in keys:
+            if not isinstance(node, dict) or key not in node:
+                return default
+            node = node[key]
+        return node
+
+    def path(self, key: str) -> Path:
+        """Resolve a key under `paths:` to an absolute path."""
+        raw = self["paths"][key]
+        p = Path(raw)
+        return p if p.is_absolute() else project_root() / p
+
+
+def load_config(path: str | Path = "configs/concierge.yaml", overrides: dict[str, Any] | None = None) -> Config:
+    return Config(deep_merge(load_yaml(path), overrides))

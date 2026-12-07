@@ -1,0 +1,40 @@
+# Single source of truth for loyalty rules.
+# Used by check_upgrade_eligibility (code) AND must match data/docs/loyalty_program_guide.md (text).
+# tests/concierge/test_kb_consistency.py fails if the two drift apart.
+
+tiers:
+  - name: Silver
+    rank: 1
+    requirements: {}                 # entry tier
+    booking_window_months: 10
+    exchange_fee_usd: 149
+    token_transfer_limit: 5000
+    free_late_cancellations: 0
+    peak_surcharge_waived: false
+  - name: Gold
+    rank: 2
+    requirements:
+      qualifying_points_12m: 25000   # OR
+      qualifying_nights_12m: 20
+      min_tenure_years: 0
+    booking_window_months: 12
+    exchange_fee_usd: 99
+    token_transfer_limit: 10000
+    free_late_cancellations: 0
+    peak_surcharge_waived: false
+  - name: Platinum
+    rank: 3
+    requirements:
+      qualifying_points_12m: 50000   # OR
+      qualifying_nights_12m: 40
+      min_tenure_years: 2            # AND
+    booking_window_months: 13
+    exchange_fee_usd: 0
+    token_transfer_limit: 20000
+    free_late_cancellations: 1
+    peak_surcharge_waived: true
+
+earning:
+  points_per_night_gri: 1000
+  points_per_night_partner: 500
+  points_per_usd_resort_spend: 10

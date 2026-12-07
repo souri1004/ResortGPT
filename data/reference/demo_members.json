@@ -1,0 +1,25 @@
+{
+  "_note": "Five hand-made demo members, each chosen to show a different concierge behavior. Merged into data/curated/members.csv by the data build.",
+  "members": [
+    {"member_id": "M1001", "first_name": "Ava", "last_name": "Patel", "email": "ava.patel@example.com", "tier": "Silver",
+     "join_date": "2026-03-10", "qualifying_points_12m": 6000, "qualifying_nights_12m": 6,
+     "token_balance": 1200, "tokens_expiring_90d": 0, "home_resort_id": "ORL-GRD", "ownership_week": 12, "ownership_season": "Value",
+     "preferences": "family;theme parks", "_demo_story": "New Silver member, small balance"},
+    {"member_id": "M1002", "first_name": "Rahul", "last_name": "Mehta", "email": "rahul.mehta@example.com", "tier": "Gold",
+     "join_date": "2022-05-02", "qualifying_points_12m": 48800, "qualifying_nights_12m": 31,
+     "token_balance": 4200, "tokens_expiring_90d": 300, "home_resort_id": "MAU-BAY", "ownership_week": 47, "ownership_season": "Peak",
+     "preferences": "beach;spa", "_demo_story": "Gold, 1,200 points short of Platinum, owns Thanksgiving week at Maui Bay"},
+    {"member_id": "M1003", "first_name": "Sofia", "last_name": "Garcia", "email": "sofia.garcia@example.com", "tier": "Platinum",
+     "join_date": "2019-08-21", "qualifying_points_12m": 71000, "qualifying_nights_12m": 52,
+     "token_balance": 15800, "tokens_expiring_90d": 0, "home_resort_id": "ALP-SUM", "ownership_week": 6, "ownership_season": "Peak",
+     "preferences": "ski;spa;quiet", "_demo_story": "Platinum, large balance, already top tier"},
+    {"member_id": "M1004", "first_name": "Liam", "last_name": "Chen", "email": "liam.chen@example.com", "tier": "Gold",
+     "join_date": "2026-01-15", "qualifying_points_12m": 53000, "qualifying_nights_12m": 41,
+     "token_balance": 2600, "tokens_expiring_90d": 900, "home_resort_id": "CUN-SOL", "ownership_week": 30, "ownership_season": "High",
+     "preferences": "beach;family", "_demo_story": "Enough points for Platinum but blocked by the 2-year tenure rule"},
+    {"member_id": "M1005", "first_name": "Noah", "last_name": "Kim", "email": "noah.kim@example.com", "tier": "Silver",
+     "join_date": "2024-11-03", "qualifying_points_12m": 21000, "qualifying_nights_12m": 21,
+     "token_balance": 800, "tokens_expiring_90d": 400, "home_resort_id": "TAH-PIN", "ownership_week": 2, "ownership_season": "High",
+     "preferences": "ski;hiking", "_demo_story": "Silver who already qualifies for Gold on nights"}
+  ]
+}
