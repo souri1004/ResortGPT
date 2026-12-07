@@ -1,0 +1,24 @@
+# ResortGPT task runner for Windows (mirrors the Makefile).
+# Usage: .\scripts\run.ps1 <setup|data|generate|clean|test|lint|all>
+param([Parameter(Position = 0)][string]$Task = "all")
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$py = Join-Path $root ".venv\Scripts\python.exe"
+Set-Location $root
+
+function Invoke-Step([string]$Exe, [string[]]$Arguments) {
+    & $Exe @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Step failed: $Exe $Arguments" }
+}
+
+switch ($Task) {
+    "setup"    { Invoke-Step "py" @("-3.11", "-m", "venv", ".venv"); Invoke-Step $py @("-m", "pip", "install", "-e", ".[dev]") }
+    "data"     { Invoke-Step $py @("-m", "resortgpt.data.pipeline", "all") }
+    "generate" { Invoke-Step $py @("-m", "resortgpt.data.pipeline", "generate") }
+    "clean"    { Invoke-Step $py @("-m", "resortgpt.data.pipeline", "clean") }
+    "test"     { Invoke-Step $py @("-m", "pytest") }
+    "lint"     { Invoke-Step $py @("-m", "ruff", "check", "src", "tests") }
+    "all"      { Invoke-Step $py @("-m", "resortgpt.data.pipeline", "all"); Invoke-Step $py @("-m", "pytest") }
+    default    { throw "Unknown task '$Task'. Use setup|data|generate|clean|test|lint|all." }
+}

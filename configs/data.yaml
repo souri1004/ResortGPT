@@ -1,0 +1,143 @@
+# ResortGPT synthetic data configuration.
+# Every number here is a documented assumption -> see docs/ASSUMPTIONS.md.
+# Same seed + same config => byte-identical data.
+
+seed: 42
+
+dates:
+  history_start: "2023-09-01"   # first stay date in the observed history
+  cutoff: "2026-08-31"          # "today" for the platform: last date with known actuals
+  holdout_end: "2026-11-29"     # 90-day forecast window (Sep 1 - Nov 29) kept as hidden truth
+  calendar_end: "2027-12-31"    # calendar (holidays/events) is known in advance
+
+paths:
+  raw: data/raw
+  curated: data/curated
+  labels: data/labels
+  reports: reports
+  duckdb: data/curated/resortgpt.duckdb
+
+resorts:
+  per_region:                   # 40 resorts in total
+    Hawaii: 7
+    Caribbean: 8
+    Europe: 9
+    Asia: 7
+    US Mainland: 9
+  room_count: [25, 120]         # units per resort (uniform integer range)
+  base_occupancy: [0.58, 0.80]  # resort-level non-owner demand before seasonality (owners add ~12%)
+  tier_mix: {Luxury: 0.25, Upscale: 0.45, Standard: 0.30}
+  base_adr: {Luxury: 520, Upscale: 330, Standard: 190}   # USD, 1BR, mid-season
+  brands: ["Azure Shores", "Summit Collection", "Heritage Club"]
+  partner_brands: ["Palm Horizon", "Nordic Lodges", "Lotus Retreats", "Sierra Vista", "Coral Bay Clubs"]
+
+demand:
+  yoy_growth: 0.03              # organic demand growth per year
+  noise_sd: 0.06                # AR(1) daily demand noise (log scale)
+  noise_ar: 0.7
+  price_elasticity: -1.2        # demand multiplier = price_index ** elasticity
+  price_index_sd: 0.04          # weekly random-walk step for resort pricing
+  adr_inflation: 0.04           # ADR growth per year
+  adr_season_pass_through: 0.6  # ADR moves with demand^0.6
+  regime_shift:                 # new direct flights -> structural demand jump
+    region: Europe
+    start: "2025-06-01"
+    uplift: 0.15
+  local_events_per_region_per_year: 3
+  local_event_uplift: 0.15
+
+los:                            # length of stay (nights) distribution
+  values: [2, 3, 4, 5, 7, 10, 14]
+  probs:  [0.10, 0.15, 0.15, 0.15, 0.30, 0.08, 0.07]
+
+# Booking channels. Each non-owner channel has its own demand curve:
+#   demand_c(date) ~ share * seasonal_pressure ** season_exponent  (normalised to keep the share)
+# Cash demand is the most peak-sensitive and books latest; exchange is flat and books earliest,
+# so on peak dates early exchange/token bookings crowd out later, higher-value cash guests.
+# Value per booking: revenue * revenue_share, or a flat fee (exchange). Owners are contractual.
+channels:
+  owner:    {payment_type: owner,    share: 0.00, lead_mean: 150, cancel_mult: 0.6, season_exponent: 0.0, member: true,  revenue_share: 0.0}
+  exchange: {payment_type: exchange, share: 0.18, lead_mean: 150, cancel_mult: 1.0, season_exponent: 0.3, member: true,  revenue_share: 0.0, fee: 199}
+  points:   {payment_type: tokens,   share: 0.27, lead_mean: 90,  cancel_mult: 0.9, season_exponent: 0.9, member: true,  revenue_share: 0.70}
+  direct:   {payment_type: cash,     share: 0.25, lead_mean: 40,  cancel_mult: 1.1, season_exponent: 1.8, member: false, revenue_share: 1.0}
+  ota:      {payment_type: cash,     share: 0.30, lead_mean: 18,  cancel_mult: 1.6, season_exponent: 2.0, member: false, revenue_share: 0.82}
+
+owners:                         # owner stays come from week entitlements, not random arrivals
+  weeks_owned: {Silver: [1, 1], Gold: [1, 2], Platinum: [2, 3]}
+  usage_rate: 0.75              # share of entitled weeks actually used each year
+  dormant_usage_rate: 0.25      # dormant-owner persona uses far fewer weeks
+
+cancellation:
+  base_rate: 0.08
+  per_lead_day: 0.0007          # longer lead time -> more likely to cancel
+  max_rate: 0.45
+
+room_types:
+  values: [studio, 1br, 2br, 3br]
+  probs: [0.20, 0.40, 0.30, 0.10]
+  adr_mult: [0.80, 1.00, 1.35, 1.70]
+
+members:
+  count: 20000
+  tier_mix: {Silver: 0.55, Gold: 0.32, Platinum: 0.13}
+  ownership_points_median: {Silver: 4000, Gold: 10000, Platinum: 25000}
+  join_start: "2008-01-01"
+
+tokens:
+  usd_per_token: 1.0            # redemption value of 1 Resort Token (RT)
+  grant_ratio: 0.25             # annual ownership grant = ownership_points * ratio (RT)
+  stay_earn_rate: 0.10          # RT earned per USD of stay revenue
+  expiry_months: 24
+  review_threshold_rt: 5000     # single redemptions >= this go to manual review
+  partner_ids: ["P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10", "P11", "P12"]
+  personas:                     # hidden behaviour mix (used later to validate segmentation)
+    loyal_redeemer:   {share: 0.35, redeem_per_year: 3.0, purchase_per_year: 0.6, partner_share: 0.10}
+    hoarder:          {share: 0.20, redeem_per_year: 0.3, purchase_per_year: 0.8, partner_share: 0.05}
+    deal_hunter:      {share: 0.15, redeem_per_year: 2.0, purchase_per_year: 1.5, partner_share: 0.15}
+    dormant_owner:    {share: 0.15, redeem_per_year: 0.1, purchase_per_year: 0.05, partner_share: 0.05}
+    partner_explorer: {share: 0.15, redeem_per_year: 2.5, purchase_per_year: 0.7, partner_share: 0.60}
+  promotions:                   # purchase bonus campaigns (deal hunters respond strongly)
+    - {name: "Spring 2x Bonus", start: "2024-03-01", end: "2024-03-31", purchase_mult: 3.0}
+    - {name: "Summer Flash",    start: "2025-06-15", end: "2025-07-15", purchase_mult: 2.5}
+    - {name: "Spring 2x Bonus", start: "2026-03-01", end: "2026-03-31", purchase_mult: 3.0}
+  transfer_senders_share: 0.03  # members who occasionally gift tokens to family
+
+exchanges:
+  requests_per_member_per_year: 0.12
+  partner_share: 0.35
+
+# ---------------------------------------------------------------------------
+# Injected data-quality issues (cleaned in the pipeline, counted in the manifest)
+# Rates are fractions of rows in the raw table.
+# ---------------------------------------------------------------------------
+data_quality:
+  bookings:
+    exact_duplicate: 0.010
+    near_duplicate: 0.005       # double-submit: new booking_id, same business key
+    missing_adr: 0.010
+    checkout_before_checkin: 0.002
+    negative_adr: 0.002
+    adr_typo_x100: 0.001
+    mixed_date_format: 0.005
+    messy_categories: 0.010     # stray whitespace / wrong casing in channel & room_type
+    orphan_resort_id: 0.001
+  token_txn:
+    exact_duplicate: 0.003
+    missing_ip_country: 0.010
+    messy_type: 0.005
+  members:
+    missing_age_band: 0.02
+  outage:                       # PMS feed outage: one resort loses 14 days of bookings
+    days: 14
+    start: "2025-02-03"
+
+# ---------------------------------------------------------------------------
+# Injected fraud (NOT cleaned - kept for D3 detection; labels in data/labels only)
+# ---------------------------------------------------------------------------
+fraud:
+  account_takeover: {members: 40}
+  token_farming_rings: {rings: 8, ring_size: [5, 12]}
+  structuring: {members: 30, txns: [6, 15]}
+  partner_collusion: {partner_id: "P07", members: 250}
+  dormant_reactivation: {members: 40, dormant_months: 13}
+  booking_point_farming: {members: 15, bookings: [8, 20]}

@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Generated data (rebuild with `make data` / scripts/run.ps1 data)
+data/raw/
+data/curated/
+data/labels/
+reports/
+
+# MLOps artifacts
+mlruns/
+mlartifacts/
+
+# Secrets
+.env
+kaggle.json
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
