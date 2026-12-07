@@ -71,6 +71,12 @@ cancellation:
   base_rate: 0.08
   per_lead_day: 0.0007          # longer lead time -> more likely to cancel
   max_rate: 0.45
+  rate_plans:                   # cash guests choose flexible or non-refundable (cheaper) rates
+    non_refundable_share: {direct: 0.30, ota: 0.40}
+    non_refundable_discount: 0.10
+    non_refundable_cancel_mult: 0.15
+  member_propensity_sigma: 0.8  # hidden per-member cancel multiplier (lognormal, mean 1):
+                                # members who cancelled before tend to cancel again
 
 room_types:
   values: [studio, 1br, 2br, 3br]

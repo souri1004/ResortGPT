@@ -118,3 +118,25 @@ def test_on_the_books_after_cutoff_exist(pipeline_run):
     cutoff = pd.Timestamp(cfg.dates.cutoff)
     assert (b["booking_date"] <= cutoff).all()
     assert (b["checkin"] > cutoff).sum() > 0
+
+
+def test_rate_plans_and_cancellation_signals(pipeline_run):
+    _, cur = pipeline_run
+    b = cur["bookings"]
+    nr = b["rate_plan"] == "non_refundable"
+    assert (b.loc[nr, "payment_type"] == "cash").all() and nr.any()
+    rate = (b["status"] == "cancelled").groupby(nr).mean()
+    assert rate[True] < rate[False] / 3
+
+
+def test_cancelled_bookings_held_inventory(pipeline_run):
+    """A booking holds its unit until it cancels, so held units never exceed capacity."""
+    _, cur = pipeline_run
+    b = cur["bookings"]
+    res = cur["resorts"].set_index("resort_id")["room_count"]
+    rid = res.index[0]
+    night = pd.Timestamp("2025-07-12")
+    on = b[(b["resort_id"] == rid) & (b["checkin"] <= night) & (b["checkout"] > night)]
+    for day in pd.date_range(night - pd.Timedelta(days=200), night, freq="7D"):
+        held = on[(on["booking_date"] <= day) & (on["cancel_date"].isna() | (on["cancel_date"] > day))]
+        assert len(held) <= res[rid]

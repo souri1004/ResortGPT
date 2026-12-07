@@ -20,7 +20,8 @@ def _raw_bookings() -> pd.DataFrame:
     base = dict(member_id="M1", resort_id="R001", booking_date="2025-01-01",
                 checkin="2025-02-01", checkout="2025-02-08", nights="7", room_type="1br",
                 guests="2", adr="200.0", channel="owner", payment_type="owner",
-                status="confirmed", cancel_date=None, revenue="1400.0", tokens_redeemed="0")
+                status="confirmed", cancel_date=None, revenue="1400.0", tokens_redeemed="0",
+                rate_plan="flexible")
     rows = [dict(base, booking_id=f"B{i:08d}", member_id=f"M{i}") for i in range(1, 21)]
     rows[1].update(adr=None, revenue=None)                       # missing
     rows[2].update(adr="-200.0")                                 # negative

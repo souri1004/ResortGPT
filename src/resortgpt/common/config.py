@@ -106,10 +106,18 @@ class Owners(BaseModel):
     dormant_usage_rate: float
 
 
+class RatePlans(BaseModel):
+    non_refundable_share: dict[str, float]
+    non_refundable_discount: float
+    non_refundable_cancel_mult: float
+
+
 class Cancellation(BaseModel):
     base_rate: float
     per_lead_day: float
     max_rate: float
+    rate_plans: RatePlans
+    member_propensity_sigma: float
 
 
 class Members(BaseModel):
@@ -222,3 +230,92 @@ def load_data_config(
     if overrides:
         raw = _deep_update(raw, overrides)
     return DataConfig(**raw)
+
+
+# --------------------------------------------------------------------------- forecast (D1)
+class Unconstrained(BaseModel):
+    close_occupancy: float
+    min_curve_share: float
+
+
+class CancellationModelCfg(BaseModel):
+    snapshot_step_days: int
+    max_days_ahead: int
+    train_start: date
+    lightgbm: dict[str, Any]
+    walk_risk: float
+    max_overbook_share: float
+    walk_cost_adr_multiple: float
+    walk_fixed_usd: float
+
+
+class TimeMachineCfg(BaseModel):
+    start: date
+    end: date
+    freq: str
+    origin_step_days: int
+    lightgbm: dict[str, Any]
+
+
+class Allocation(BaseModel):
+    value_window_days: int
+
+
+class Recommendations(BaseModel):
+    price_up_occupancy: float
+    promo_occupancy: float
+    price_grid: list[float]
+    promo_discount: float
+    price_elasticity: float
+    rooms_per_housekeeper: int
+    housekeeper_shift_cost: float
+
+
+class MlflowCfg(BaseModel):
+    enabled: bool = True
+    tracking_dir: Path = Path("mlruns")
+    experiment: str = "d1_forecast"
+
+
+class ForecastPaths(BaseModel):
+    forecast: Path
+    reports: Path
+
+
+class ForecastConfig(BaseModel):
+    horizon_days: int
+    origin_step_days: int
+    train_origins_start: date
+    backtest_origins: list[date]
+    quantiles: list[float]
+    horizon_buckets: list[tuple[int, int]]
+    lightgbm: dict[str, Any]
+    baselines: dict[str, bool]
+    unconstrained: Unconstrained
+    cancellation: CancellationModelCfg
+    time_machine: TimeMachineCfg
+    allocation: Allocation
+    recommendations: Recommendations
+    mlflow: MlflowCfg
+    paths: ForecastPaths
+    root: Path = Field(default=PROJECT_ROOT, exclude=True)
+
+    @model_validator(mode="after")
+    def _check(self) -> ForecastConfig:
+        if sorted(self.quantiles) != self.quantiles or 0.5 not in self.quantiles:
+            raise ValueError("quantiles must be sorted and include 0.5")
+        return self
+
+    def path(self, p: Path) -> Path:
+        return p if p.is_absolute() else self.root / p
+
+
+def load_forecast_config(
+    path: str | Path = PROJECT_ROOT / "configs" / "forecast.yaml",
+    overrides: dict[str, Any] | None = None,
+) -> ForecastConfig:
+    with open(path, encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh)
+    if overrides:
+        raw = _deep_update(raw, overrides)
+    return ForecastConfig(**raw)

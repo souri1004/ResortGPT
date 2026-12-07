@@ -20,6 +20,7 @@ CHANNEL_PAYMENT = {"owner": "owner", "exchange": "exchange", "points": "tokens",
                    "direct": "cash", "ota": "cash"}
 CHANNELS = list(CHANNEL_PAYMENT)
 PAYMENT_TYPES = ["owner", "exchange", "tokens", "cash"]
+RATE_PLANS = ["flexible", "non_refundable"]
 ROOM_TYPES = ["studio", "1br", "2br", "3br"]
 TIERS = ["Silver", "Gold", "Platinum"]
 TXN_TYPES = ["earn", "purchase", "transfer_in", "refund", "redeem", "partner", "transfer_out",
@@ -105,6 +106,7 @@ bookings_schema = pa.DataFrameSchema(
         "adr": pa.Column(float, [pa.Check.gt(0), pa.Check.lt(5000)]),
         "channel": _str(isin=CHANNELS),
         "payment_type": _str(isin=PAYMENT_TYPES),
+        "rate_plan": _str(isin=RATE_PLANS),
         "status": _str(isin=["confirmed", "cancelled"]),
         "cancel_date": pa.Column(DT, nullable=True),
         "revenue": pa.Column(float, pa.Check.gt(0)),
@@ -116,6 +118,8 @@ bookings_schema = pa.DataFrameSchema(
                  name="payment_type_matches_channel"),
         pa.Check(lambda d: (d["payment_type"] == "tokens") | (d["tokens_redeemed"] == 0),
                  name="tokens_only_on_token_bookings"),
+        pa.Check(lambda d: (d["payment_type"] == "cash") | (d["rate_plan"] == "flexible"),
+                 name="non_refundable_only_for_cash"),
         pa.Check(lambda d: (d["payment_type"] != "owner") | (d["nights"] == 7),
                  name="owner_stays_are_weekly"),
         pa.Check(lambda d: d["checkout"] > d["checkin"], name="checkout_after_checkin"),

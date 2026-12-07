@@ -1,0 +1,68 @@
+# D1 - 90-day occupancy & revenue forecast, unconstrained demand, channel allocation.
+# Dates come from configs/data.yaml (cutoff = forecast origin, holdout = the 90 days after it).
+
+horizon_days: 90
+origin_step_days: 7            # one training origin per week; each origin contributes 1..90-day-ahead rows
+train_origins_start: "2024-03-01"
+backtest_origins:              # rolling-origin backtest: train on everything known at the origin
+  - "2025-08-31"               # autumn incl. Thanksgiving (same window as the live forecast, one year earlier)
+  - "2025-11-30"               # winter incl. Christmas / New Year
+  - "2026-05-31"               # summer peak (Europe after the regime shift)
+quantiles: [0.1, 0.5, 0.9]
+horizon_buckets: [[1, 14], [15, 30], [31, 60], [61, 90]]
+
+lightgbm:
+  n_estimators: 350
+  learning_rate: 0.05
+  num_leaves: 63
+  min_child_samples: 100
+  subsample: 0.8
+  subsample_freq: 1
+  colsample_bytree: 0.8
+  verbose: -1
+
+baselines:
+  prophet: true                # falls back to statsmodels if prophet is not importable
+
+unconstrained:
+  close_occupancy: 1.0         # a night is closed once this share of its units is held
+  min_curve_share: 0.05        # floor on the booking-pace share (caps one stay at 20 requests)
+
+cancellation:                  # booking-level cancellation risk + overbooking
+  snapshot_step_days: 14       # one training snapshot of the books every 2 weeks
+  max_days_ahead: 120          # rows: bookings checking in within 120 days of the snapshot
+  train_start: "2024-01-01"
+  lightgbm: {n_estimators: 300, learning_rate: 0.05, num_leaves: 31, min_child_samples: 200,
+             subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.8, verbose: -1}
+  walk_risk: 0.05              # accept at most a 5% chance of walking a guest on a night
+  max_overbook_share: 0.10     # never overbook more than 10% of a resort's units
+  walk_cost_adr_multiple: 1.0  # walking a guest: pay for a room elsewhere (1x ADR) ...
+  walk_fixed_usd: 150          # ... plus compensation and transport
+
+time_machine:                  # replays of the whole system at past dates (UI: Time Machine page)
+  start: "2025-01-01"
+  end: "2026-06-01"            # last date whose next 90 days are fully observed
+  freq: MS                     # first day of every month
+  origin_step_days: 14         # coarser training origins than the live model (faster)
+  lightgbm: {n_estimators: 150}
+
+allocation:
+  value_window_days: 365       # net value per room-night by channel, from the last year of bookings
+
+recommendations:
+  price_up_occupancy: 0.95     # P50 occupancy at/above which a rate increase is tested
+  promo_occupancy: 0.60        # P50 occupancy below which a promotion is tested
+  price_grid: [0.0, 0.05, 0.10, 0.15, 0.20, 0.25]
+  promo_discount: 0.15
+  price_elasticity: -1.2       # assumption (docs/ASSUMPTIONS.md); replace with an A/B-test estimate
+  rooms_per_housekeeper: 14    # occupied units one housekeeper turns per shift
+  housekeeper_shift_cost: 240  # USD per shift, fully loaded
+
+mlflow:
+  enabled: true
+  tracking_dir: mlruns         # local sqlite store + artifacts under this folder
+  experiment: d1_forecast
+
+paths:
+  forecast: data/forecast
+  reports: reports/d1

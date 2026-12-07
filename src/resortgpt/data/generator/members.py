@@ -88,5 +88,8 @@ def make_members(cfg: DataConfig, resorts: pd.DataFrame, rng: np.random.Generato
             "age_band": rng.choice(AGE_BANDS[0], size=n, p=AGE_BANDS[1]),
             "acquisition_channel": rng.choice(ACQ_CHANNELS[0], size=n, p=ACQ_CHANNELS[1]),
             "_persona": persona,
+            # hidden: multiplies this member's cancellation probability (mean 1)
+            "_cancel_propensity": rng.lognormal(-cfg.cancellation.member_propensity_sigma ** 2 / 2,
+                                                cfg.cancellation.member_propensity_sigma, size=n),
         }
     )

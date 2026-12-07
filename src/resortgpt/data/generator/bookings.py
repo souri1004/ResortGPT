@@ -14,13 +14,19 @@ A high exponent ``e_c`` (cash) makes a channel spike at peaks; a low one (exchan
 Owner stays are not random: they come from each member's owned weeks at their home resort.
 
 Capacity: owner stays are contractual and placed first; every other request is accepted
-first-come-first-served by booking date while a unit is free on every night. Requests that do
-not fit are *turned away* - they never appear in the bookings table, but are returned so the
-true unconstrained demand can be kept as a hidden label.
+first-come-first-served by booking date while a unit is free on every night. A booking holds its
+units from the booking date until it is cancelled (if ever), so late cancellations at a full
+resort can leave units empty (the spoilage that overbooking recovers). Requests that do not fit
+are *turned away* - they never appear in the bookings table, but are returned so the true
+unconstrained demand can be kept as a hidden label.
+
+Cancellation probability = lead-time curve x channel multiplier x rate plan (non-refundable is
+much lower) x a hidden per-member propensity (some members cancel habitually).
 """
 
 from __future__ import annotations
 
+import heapq
 from datetime import date, timedelta
 
 import numpy as np
@@ -131,6 +137,40 @@ def channel_weights(members: pd.DataFrame, payment_type: str) -> pd.Series:
     return pd.Series(1.0, index=members.index)
 
 
+def _hold_capacity(cap: int, ci_off: np.ndarray, nights: np.ndarray, book_day: np.ndarray,
+                   cancel_day: np.ndarray, cancelled: np.ndarray, valid: np.ndarray,
+                   is_owner: np.ndarray, tie: np.ndarray, n_slots: int) -> np.ndarray:
+    """Time-aware inventory. Returns ``keep`` (request accepted).
+
+    Owner stays are placed first (contractual). Other requests are processed in booking-date
+    order; an accepted booking holds its units until it is cancelled (if ever), so a
+    cancellation re-opens inventory only from its cancel date onwards.
+    """
+    keep = np.zeros(len(ci_off), dtype=bool)
+    occ = np.zeros(n_slots, dtype=np.int32)
+    releases: list[tuple[int, int, int]] = []
+    owners = np.flatnonzero(is_owner & valid)
+    for k in owners[np.argsort(tie[owners])]:
+        s, e = ci_off[k], ci_off[k] + nights[k]
+        if occ[s:e].max() < cap:
+            occ[s:e] += 1
+            keep[k] = True
+            if cancelled[k]:
+                heapq.heappush(releases, (int(cancel_day[k]), int(s), int(e)))
+    others = np.flatnonzero(~is_owner & valid)
+    for k in others[np.lexsort((tie[others], book_day[others]))]:
+        while releases and releases[0][0] <= book_day[k]:
+            _, s, e = heapq.heappop(releases)
+            occ[s:e] -= 1
+        s, e = ci_off[k], ci_off[k] + nights[k]
+        if occ[s:e].max() < cap:
+            occ[s:e] += 1
+            keep[k] = True
+            if cancelled[k]:
+                heapq.heappush(releases, (int(cancel_day[k]), int(s), int(e)))
+    return keep
+
+
 def make_bookings(
     cfg: DataConfig,
     resorts: pd.DataFrame,
@@ -140,8 +180,12 @@ def make_bookings(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Generate the ground-truth booking ledger and the turned-away requests.
 
-    Returns (bookings, turned_away). ``turned_away`` holds non-cancelled requests that were
-    refused for lack of capacity (resort_id, checkin, nights, channel, payment_type).
+    1. requests per resort and channel (dates, lead, length of stay, room type, price),
+    2. members are attached to member-channel requests (so their cancel history is known),
+    3. rate plan and cancellation are drawn, then the time-aware capacity check runs.
+
+    Returns (bookings, turned_away). ``turned_away`` holds refused requests that would have
+    stayed (not cancelled): the true unconstrained-demand gap.
     """
     d = cfg.demand
     hist_start = pd.Timestamp(cfg.dates.history_start)
@@ -162,23 +206,23 @@ def make_bookings(
     ch_cmult = np.array([c.cancel_mult for c in chs])
     ch_member = np.array([c.member for c in chs])
     ch_pay = np.array([c.payment_type for c in chs])
-    share_total = sum(c.share for c in chs)
+    c = cfg.cancellation
+    nr_share = np.array([c.rate_plans.non_refundable_share.get(n, 0.0) for n in ch_names])
+    share_total = sum(ch.share for ch in chs)
     rt_vals = np.array(cfg.room_types.values)
     rt_p = np.array(cfg.room_types.probs)
     rt_mult = np.array(cfg.room_types.adr_mult)
     exp_cancel = expected_cancel_rate(cfg)
     rs = d.regime_shift
-    c = cfg.cancellation
 
     owners = owner_stays(cfg, members, start, end, rng)
     owners_by_resort = {k: g for k, g in owners.groupby("resort_id")}
 
-    frames, refused = [], []
+    # --- 1. requests -------------------------------------------------------------------------
+    reqs = []
     for res in resorts.to_dict("records"):
         u = uplift[uplift["region"] == res["region"]].set_index("date").reindex(dates)
-        season = u["season"].to_numpy()
-        hol = u["uplift"].to_numpy()
-        pressure = season * hol
+        pressure = u["season"].to_numpy() * u["uplift"].to_numpy()
         growth = (1 + d.yoy_growth) ** years
         regime = np.where((res["region"] == rs.region) & (dates >= pd.Timestamp(rs.start)),
                           1 + rs.uplift, 1.0)
@@ -188,7 +232,6 @@ def make_bookings(
         level = res["room_count"] * res["_base_occupancy"] * growth * regime * noise
         base_rate = level * ARRIVAL_DOW[dow] / mean_los / (1 - exp_cancel)
 
-        # --- requests per channel ---------------------------------------------------------
         ci_parts, ch_parts = [], []
         for j, ch in enumerate(chs):
             if j == owner_idx or ch.share <= 0:
@@ -217,8 +260,7 @@ def make_bookings(
         lead = np.round(rng.gamma(2.0, ch_lead[ch] / 2.0)).astype(int)
         nights = np.where(is_owner, OWNER_NIGHTS, rng.choice(los_vals, size=m, p=los_p))
         rt = rng.choice(len(rt_vals), size=m, p=rt_p)
-        ci = dates[ci_off]
-        booking_date = ci - pd.to_timedelta(lead, unit="D")
+        booking_date = dates[ci_off] - pd.to_timedelta(lead, unit="D")
         valid = np.ones(m, dtype=bool)
         if n_own:  # owners cannot book before they joined
             join = np.full(m, np.datetime64("NaT"), dtype="datetime64[ns]")
@@ -231,63 +273,74 @@ def make_bookings(
                * (1 + d.adr_inflation) ** years[ci_off]
                * price_idx[ci_off] * ADR_DOW[dow[ci_off]]
                * rng.lognormal(0, 0.08, size=m))
+        reqs.append(dict(res=res, ci_off=ci_off, ch=ch, is_owner=is_owner, member=member_ids,
+                         lead=lead, nights=nights, rt=rt, booking_date=booking_date,
+                         valid=valid, adr=adr))
 
-        p_cancel = np.minimum(c.max_rate, c.base_rate + c.per_lead_day * lead) * ch_cmult[ch]
-        cancelled = rng.random(m) < p_cancel
+    # --- 2. members for exchange / token requests ---------------------------------------
+    flat = pd.DataFrame({
+        "r": np.concatenate([np.full(len(q["ch"]), i) for i, q in enumerate(reqs)]),
+        "k": np.concatenate([np.arange(len(q["ch"])) for q in reqs]),
+        "region": np.concatenate([np.full(len(q["ch"]), q["res"]["region"]) for q in reqs]),
+        "pt": np.concatenate([ch_pay[q["ch"]] for q in reqs]),
+        "need": np.concatenate([ch_member[q["ch"]] & ~q["is_owner"] for q in reqs]),
+        "booking_date": np.concatenate([q["booking_date"].to_numpy() for q in reqs]),
+    })
+    flat = flat[flat["need"]]
+    for (region, pt), grp in flat.groupby(["region", "pt"], sort=True):
+        w = members.assign(_w=channel_weights(members, str(pt)))
+        picked = _assign_members(np.ones(len(grp), dtype=bool), str(region),
+                                 grp["booking_date"].to_numpy(), w, rng)
+        for (ri, kk), mid in zip(grp[["r", "k"]].to_numpy(), picked, strict=True):
+            reqs[ri]["member"][kk] = mid
+    propensity = members.set_index("member_id")["_cancel_propensity"]
+
+    # --- 3. rate plan, cancellation, capacity ---------------------------------------------
+    frames, refused = [], []
+    for q in reqs:
+        res, ch, lead, m = q["res"], q["ch"], q["lead"], len(q["ch"])
+        non_ref = rng.random(m) < nr_share[ch]
+        adr = np.where(non_ref, q["adr"] * (1 - c.rate_plans.non_refundable_discount), q["adr"])
+        prop = pd.Series(q["member"]).map(propensity).fillna(1.0).to_numpy()
+        p_cancel = (np.minimum(c.max_rate, c.base_rate + c.per_lead_day * lead) * ch_cmult[ch]
+                    * np.where(non_ref, c.rate_plans.non_refundable_cancel_mult, 1.0) * prop)
+        cancelled = rng.random(m) < np.minimum(p_cancel, 0.9)
         cancel_off = np.floor(rng.random(m) * np.maximum(lead, 1)).astype(int)
-        cancel_date = booking_date + pd.to_timedelta(cancel_off, unit="D")
+        cancel_date = q["booking_date"] + pd.to_timedelta(cancel_off, unit="D")
+        book_day = ((q["booking_date"] - start).days).to_numpy()
+        keep = _hold_capacity(res["room_count"], q["ci_off"], q["nights"], book_day,
+                              book_day + cancel_off, cancelled, q["valid"], q["is_owner"],
+                              rng.random(m), n_days + los_vals.max() + OWNER_NIGHTS + 1)
 
-        # --- capacity: owners first, then first-come-first-served by booking date ---------
-        keep = valid.copy()
-        occ = np.zeros(n_days + los_vals.max() + OWNER_NIGHTS + 1, dtype=np.int32)
-        order = np.lexsort((rng.random(m), booking_date.to_numpy(), ~is_owner))
-        cap = res["room_count"]
-        for k in order:
-            if cancelled[k] or not valid[k]:
-                continue
-            s, e = ci_off[k], ci_off[k] + nights[k]
-            if occ[s:e].max() >= cap:
-                keep[k] = False
-            else:
-                occ[s:e] += 1
-
+        rt = q["rt"]
         lo = np.array([GUESTS[v][0] for v in rt_vals])[rt]
         hi = np.array([GUESTS[v][1] for v in rt_vals])[rt]
+        ci = dates[q["ci_off"]]
         df = pd.DataFrame({
-            "member_id": member_ids,
+            "member_id": q["member"],
             "resort_id": res["resort_id"],
-            "booking_date": booking_date,
+            "booking_date": q["booking_date"],
             "checkin": ci,
-            "checkout": ci + pd.to_timedelta(nights, unit="D"),
-            "nights": nights,
+            "checkout": ci + pd.to_timedelta(q["nights"], unit="D"),
+            "nights": q["nights"],
             "room_type": rt_vals[rt],
             "guests": rng.integers(lo, hi + 1),
             "adr": np.round(adr, 2),
             "channel": np.array(ch_names)[ch],
             "payment_type": ch_pay[ch],
+            "rate_plan": np.where(non_ref, "non_refundable", "flexible"),
             "status": np.where(cancelled, "cancelled", "confirmed"),
             "cancel_date": pd.Series(cancel_date).where(cancelled),
-            "_needs_member": ch_member[ch] & ~is_owner,
-            "_region": res["region"],
         })
         frames.append(df[keep])
-        refused.append(df.loc[valid & ~keep & ~cancelled,
+        refused.append(df.loc[q["valid"] & ~keep & ~cancelled,
                               ["resort_id", "booking_date", "checkin", "nights", "channel",
                                "payment_type"]])
 
     bookings = pd.concat(frames, ignore_index=True)
-    weighted = {pt: members.assign(_w=channel_weights(members, pt))
-                for pt in bookings.loc[bookings["_needs_member"], "payment_type"].unique()}
-    for (region, pt), grp in bookings[bookings["_needs_member"]].groupby(["_region",
-                                                                         "payment_type"]):
-        need = np.ones(len(grp), dtype=bool)
-        picked = _assign_members(need, str(region), grp["booking_date"].to_numpy(),
-                                 weighted[pt], rng)
-        bookings.loc[grp.index, "member_id"] = picked
     bookings["revenue"] = np.round(bookings["adr"] * bookings["nights"], 2)
     bookings["tokens_redeemed"] = 0
-    return (bookings.drop(columns=["_needs_member", "_region"]),
-            pd.concat(refused, ignore_index=True))
+    return bookings, pd.concat(refused, ignore_index=True)
 
 
 def assign_booking_ids(bookings: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:

@@ -18,10 +18,17 @@ dependencies = [
     "pyyaml>=6",
     "faker>=24",
     "networkx>=3.2",
+    "lightgbm>=4.3",
+    "prophet>=1.1",
+    "statsmodels>=0.14",
+    "matplotlib>=3.8",
+    "mlflow>=2.12",
+    "scikit-learn>=1.4",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5"]
+ui = ["streamlit>=1.40", "altair>=5"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

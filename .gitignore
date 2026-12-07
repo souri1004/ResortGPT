@@ -10,6 +10,7 @@ __pycache__/
 data/raw/
 data/curated/
 data/labels/
+data/forecast/
 reports/
 
 # MLOps artifacts

@@ -106,7 +106,7 @@ def make_point_farming_bookings(
                              checkin=ci, checkout=ci + pd.Timedelta(days=nights), nights=nights,
                              room_type=str(rng.choice(["2br", "3br"])),
                              guests=int(rng.integers(4, 7)), adr=adr, channel="direct",
-                             payment_type="cash", tokens_redeemed=0,
+                             payment_type="cash", tokens_redeemed=0, rate_plan="flexible",
                              status="cancelled",
                              cancel_date=bdate + pd.Timedelta(days=int(rng.integers(0, 2))),
                              revenue=round(adr * nights, 2), _fraud_type="booking_point_farming"))

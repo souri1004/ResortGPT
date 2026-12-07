@@ -9,6 +9,8 @@ data/labels/holdout_daily_occupancy.parquet true occupancy for the 90-day foreca
 data/labels/member_personas.parquet         hidden behaviour persona (for D3 segment checks)
 data/labels/turned_away_demand.parquet      room-nights refused at full resorts, per payment type
                                             (true unconstrained-demand gap; never a model input)
+data/labels/holdout_cancellations.parquet   bookings on the books at the cutoff that cancel later
+                                            (scores the cancellation / overbooking model)
 """
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ class GeneratedData:
     holdout: pd.DataFrame
     personas: pd.DataFrame
     turned_away: pd.DataFrame
+    late_cancellations: pd.DataFrame
 
 
 def _rngs(seed: int) -> dict[str, np.random.Generator]:
@@ -90,6 +93,7 @@ def generate(cfg: DataConfig) -> GeneratedData:
     # Snapshot "as of cutoff": future bookings are on the books, future cancellations unknown.
     snap = truth[truth["booking_date"] <= cutoff].copy()
     late_cancel = snap["cancel_date"] > cutoff
+    late_cancellations = snap.loc[late_cancel, ["booking_id", "cancel_date"]].reset_index(drop=True)
     snap.loc[late_cancel, "status"] = "confirmed"
     snap.loc[late_cancel, "cancel_date"] = pd.NaT
 
@@ -147,7 +151,8 @@ def generate(cfg: DataConfig) -> GeneratedData:
     }
     log.info("generation finished in %.1fs", time.perf_counter() - t0)
     return GeneratedData(raw=raw, fraud_labels=fraud_labels, dq_manifest=manifest,
-                         holdout=holdout, personas=personas, turned_away=turned_away)
+                         holdout=holdout, personas=personas, turned_away=turned_away,
+                         late_cancellations=late_cancellations)
 
 
 def generate_and_write(cfg: DataConfig) -> GeneratedData:
@@ -161,6 +166,7 @@ def generate_and_write(cfg: DataConfig) -> GeneratedData:
     write_parquet(data.holdout, p.labels, "holdout_daily_occupancy")
     write_parquet(data.personas, p.labels, "member_personas")
     write_parquet(data.turned_away, p.labels, "turned_away_demand")
+    write_parquet(data.late_cancellations, p.labels, "holdout_cancellations")
     summary = {
         "seed": cfg.seed,
         "rows": {k: len(v) for k, v in data.raw.items()},

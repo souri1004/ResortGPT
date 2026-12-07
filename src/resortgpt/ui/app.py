@@ -121,10 +121,8 @@ def show_forecast(resort: Resort, horizon: int) -> None:
         )
 
 
-def main() -> None:
+def revenue_page() -> None:
     """Render the resort and time-horizon controls."""
-    st.set_page_config(page_title="ResortGPT | Revenue Forecast", layout="wide")
-    st.sidebar.header("ResortGPT")
     resort_name = st.sidebar.selectbox("Resort", [resort.name for resort in RESORTS])
     horizon = st.sidebar.radio(
         "Forecast horizon", (30, 60, FORECAST_DAYS), index=2,
@@ -134,6 +132,18 @@ def main() -> None:
     st.caption("Demo data · Synthetic forecasts for fictional resorts")
     resort = next(resort for resort in RESORTS if resort.name == resort_name)
     show_forecast(resort, horizon)
+
+
+def main() -> None:
+    """Page navigation: revenue forecast and Time Machine."""
+    from time_machine_page import time_machine_page
+
+    st.set_page_config(page_title="ResortGPT", layout="wide")
+    st.sidebar.header("ResortGPT")
+    st.navigation([
+        st.Page(revenue_page, title="Revenue forecast", default=True),
+        st.Page(time_machine_page, title="Time Machine", url_path="time-machine"),
+    ]).run()
 
 
 if __name__ == "__main__":

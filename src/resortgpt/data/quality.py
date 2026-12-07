@@ -60,7 +60,7 @@ def clean_bookings(raw: pd.DataFrame, resorts: pd.DataFrame) -> tuple[pd.DataFra
 
     # 1. Category hygiene (whitespace / casing)
     messy = pd.Series(False, index=df.index)
-    for col in ["channel", "payment_type", "room_type", "status"]:
+    for col in ["channel", "payment_type", "room_type", "rate_plan", "status"]:
         clean = _norm(df[col])
         messy |= df[col].notna() & (clean != df[col])
         df[col] = clean

@@ -54,7 +54,8 @@ Each booking channel c has its own seasonality exponent `e_c`, so channel mix sh
 |---|---|
 | Length of stay | 2–14 nights; 7 nights is the most common (30%). Owner stays are always 7 nights |
 | Member link | Owner, points and exchange bookings carry a `member_id`. Direct and OTA rentals have no `member_id`; this missing value is intentional and explicit |
-| Cancellations | p = min(0.45, 0.08 + 0.0007 × lead_days) × channel multiplier (OTA 1.6×, owner 0.6×). The overall rate is about 14.5%. The cancel date is uniform between the booking date and check-in |
+| Cancellations | p = min(0.45, 0.08 + 0.0007 × lead_days) × channel multiplier (OTA 1.6×, owner 0.6×) × rate plan (non-refundable 0.15×) × a hidden per-member propensity (lognormal, mean 1, σ 0.8: some members cancel habitually). The overall rate is about 12% (flexible cash 13%, non-refundable 2%). The cancel date is uniform between the booking date and check-in |
+| Rate plans | Cash guests choose flexible or non-refundable (10% cheaper): 30% of direct and 40% of OTA bookings are non-refundable. Member channels are always flexible |
 | ADR | base × room type (studio 0.8 … 3BR 1.7) × (season × uplift)^0.6 × 1.04^years × price index × weekend +5% × lognormal noise (σ = 0.08) |
 | Daily occupancy | Derived **only** from curated bookings (single source of truth): occupancy = rooms_sold / rooms_available, RevPAR = revenue / rooms_available. Also split into `rooms_owner/exchange/tokens/cash`, with `net_revenue` and `cash_adr` |
 
@@ -119,10 +120,29 @@ Fraudulent records look like valid data, so removing them in cleaning would requ
 | Booking point farming | 15 members | Bursts of 8–20 large bookings cancelled within a day; points credited at booking are never reversed |
 
 ## 8. Known simplifications
-- Cancelled bookings never held inventory: they are excluded from the capacity check.
+- A booking holds its unit from the booking date until it is cancelled, so a full night can re-open and be refilled. If a cancellation comes too late to resell, the unit stays empty (spoilage); this is what overbooking recovers.
 - Room types do not have separate inventories; capacity is counted in total units.
 - Demand that could not be served (sell-outs) is not wait-listed. It is dropped from the visible data and kept only as hidden truth (§3a).
 - Refused guests do not try a nearby resort or a different date (no demand recapture).
 - Cancelled token bookings are refunded as a new lot, which resets their expiry clock.
 - Exchange requests do not consume inventory.
 - Seasonality patterns are illustrative; they are not calibrated to GRI's real data.
+
+## 9. D1 forecast, hidden demand and allocation (modelling assumptions)
+Configured in [`configs/forecast.yaml`](../configs/forecast.yaml); code in [`src/resortgpt/forecast/`](../src/resortgpt/forecast/).
+
+| Item | Assumption |
+|---|---|
+| Forecast origin | The cutoff (2026-08-31). The forecast covers 1–90 days ahead, and the hidden holdout is used only for scoring |
+| As-of features | Every feature row is built "as of" an origin date: calendar, bookings on the books by channel (booked by then and not yet cancelled), last year's actuals and pickup at the same lead time, the trailing 28-day level and the year-on-year trend. A test rebuilds the data as it looked on an origin date and checks the features are identical |
+| Training | Weekly origins from 2024-03-01, each with 1–90 day horizons. One global LightGBM model per quantile (P10/P50/P90) for occupancy and RevPAR. Outage and outage-adjacent nights are excluded |
+| Backtest | Rolling origins 2025-08-31, 2025-11-30 and 2026-05-31. Each fold trains only on nights observed before its origin. Baselines: seasonal naive (same weekday last year), pickup (on the books + last year's pickup) and Prophet per resort |
+| Hidden demand | Stay-level booking-pace estimator. Replaying bookings and cancellations gives, for each night, the first day every unit was held (close-out); owner stays are blocked in advance. Total demand of a closed stay window = stays booked up to close-out ÷ the share of that channel's stays normally booked that early (pace curves from stays that never met a closed night). Turned away = that total minus every stay that got in, refills included. No threshold is tuned on the truth |
+| Cancellation risk | LightGBM classifier on snapshots of the books, taken every 14 days. A row is a booking on the books at the snapshot; the label is whether it cancelled before check-in. Features: lead time, days held, days to check-in, channel, payment type, rate plan, room type, resort, price vs resort norm, stay length and party size, and the member's bookings and cancellations up to the snapshot. When trained as of a date, only snapshots with check-in on or before that date are used |
+| Overbooking | Only on nights whose forecast demand (all channels, P50) reaches capacity. Buffer = floor(E[cancelled room-nights] − 1.645 × sd), so P(walk) ≤ 5%, capped at 10% of units. Replay: walked = max(0, buffer − actual cancellations); gained = units that still ended empty, up to the buffer. A walk costs 1× ADR + $150. Baseline: overbook the average cancel rate |
+| Time Machine | For each past date, the curated data is cut back to what was known at the end of that day (`engine.as_of`), and every model is retrained on it: monthly dates Jan 2025 – Jun 2026, 150 trees, training origins every 14 days. The next 90 days are replayed with the same allocation, pricing and overbooking rules. "What happened" at sold-out nights is our own pace estimate on the full history; the hidden truth is shown only as a check |
+| Channel demand | Per-channel quantile models are trained on unconstrained demand (sold + estimated turned away). Owner stays are forecast as observed, because they are contractual |
+| Channel value | Net value per room-night by resort × month × payment type over the last 365 days of stays (from `net_revenue`) |
+| Allocation | Littlewood's rule protects cash against tokens; EMSR-b sets the nested exchange limit. Demand is taken as normal, with σ = (P90 − P10) / 2.56. Policies are replayed per night against the true holdout demand: exchange and token guests book first, cash last. Displaced exchange and token demand is not re-accommodated on other dates (a conservative assumption) |
+| Pricing / promotion | Constant price elasticity −1.2 on cash demand (an assumption to replace with an A/B-test estimate). Rate rises from 5% to 25% are tested on nights forecast at 95% or more; a 15% cash discount is tested on nights under 60% and kept only if net positive |
+| Staffing | One housekeeper turns 14 occupied units per shift, at $240 per fully loaded shift. The roster is sized on P90 occupancy and compared with a flat roster sized for each resort's busiest day |
