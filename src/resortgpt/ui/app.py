@@ -33,12 +33,24 @@ ROLE_BLURB = {
 }
 
 
+HERO = """
+<div style="padding:28px 32px;border-radius:14px;margin-bottom:18px;
+background:linear-gradient(120deg,#0b3d91 0%,#257de0 60%,#00b894 100%);color:white">
+  <div style="font-size:34px;font-weight:700;letter-spacing:-0.5px">ResortGPT</div>
+  <div style="font-size:17px;opacity:.92;margin-top:4px">
+    One AI platform for GRI: revenue forecasting, a cited vacation concierge,
+    token health &amp; fraud, and governed MLOps, on one shared data layer.</div>
+  <div style="margin-top:14px;font-size:14px;opacity:.9">
+    D1 Forecast &amp; Time Machine &nbsp;·&nbsp; D2 RAG Concierge &nbsp;·&nbsp;
+    D3 Tokens &amp; Fraud &nbsp;·&nbsp; D4 Platform &amp; quality</div>
+</div>
+"""
+
+
 def login_page() -> None:
-    st.title("ResortGPT")
-    st.caption(
-        "Demo sign-in: pick a role to see the app as that user. Each role sees different pages "
-        "and data (configs/rbac.yaml)."
-    )
+    st.markdown(HERO, unsafe_allow_html=True)
+    st.markdown("#### Sign in as")
+    st.caption("Demo sign-in: each role sees different pages and only its own data (configs/rbac.yaml).")
     users = auth.demo_users()
     for row in range(0, len(users), 3):
         cols = st.columns(3)
@@ -100,6 +112,7 @@ def main() -> None:
         return
 
     with st.sidebar:
+        st.markdown("### 🌴 ResortGPT")
         st.markdown(f"**{user.name}**  \n{user.role_label} · {user.scope_label}")
         if st.button("Switch role / sign out", width="stretch"):
             auth.sign_out()

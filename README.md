@@ -5,16 +5,17 @@ ResortGPT is a resort operations and vacation concierge project.
 ## Quick start (Windows PowerShell, Python 3.11)
 
 ```powershell
-.\scriptsun.ps1 setup        # .venv + pip install -e ".[dev,neural]"
-.\scriptsun.ps1 data         # synthetic GRI data -> cleaning -> curated tables + DQ report
-.\scriptsun.ps1 forecast     # D1: 90-day forecast, hidden demand, channel allocation, cancellations
-.\scriptsun.ps1 timemachine  # replays at past dates (about 30 min on a laptop)
-.\scriptsun.ps1 concierge    # D2: concierge member data + search index
-.\scriptsun.ps1 ui           # the app: http://localhost:8501
+.\scripts\run.ps1 setup        # .venv + pip install -e ".[dev,neural]"
+.\scripts\run.ps1 data         # synthetic GRI data -> cleaning -> curated tables + DQ report
+.\scripts\run.ps1 forecast     # D1: 90-day forecast, hidden demand, channel allocation, cancellations
+.\scripts\run.ps1 tokens       # D3: token health, fraud cases, member segments (~30 s)
+.\scripts\run.ps1 timemachine  # D1: replays at past dates (about 20-30 min)
+.\scripts\run.ps1 concierge    # D2: concierge member data + search index
+.\scripts\run.ps1 ui           # the app: http://localhost:8501
 ```
 
-`.\scriptsun.ps1 all` runs data -> forecast -> timemachine -> concierge -> tests in one go.
-With `make` the same targets exist (`make setup data forecast timemachine concierge ui`).
+`.\scripts\run.ps1 all` runs data -> forecast -> tokens -> timemachine -> concierge -> tests in one go.
+With `make` the same targets exist (`make setup data forecast tokens timemachine concierge ui`).
 Always start Streamlit from the venv (`.venv\Scripts\streamlit.exe`), not a global install.
 
 ### The app: one sign-in, different views per role
@@ -28,7 +29,8 @@ The sign-in page is a role switcher (demo users in `configs/rbac.yaml`; design i
 | Support agent | Concierge on behalf of any member, with the answer trace | any member, e-mail masked |
 | Resort manager | Overview, Revenue forecast, Time Machine, Concierge (policy questions) | 3 assigned resorts |
 | Regional director | same as resort manager | all resorts in Europe |
-| Finance executive | Overview, Revenue forecast, Time Machine, Platform (cost only) | company-wide |
+| Fraud analyst | Token economy, Fraud center (case queue, reason codes, dismiss / escalate / freeze) | all token data |
+| Finance executive | Overview (+ token KPIs), Revenue forecast, Time Machine, Token economy with what-if, Fraud totals, Platform (cost only) | company-wide |
 | ML admin | Concierge test mode with trace, Platform & quality (models, RAG evals, MLflow, data quality) | no business data |
 
 Access is checked in the UI/service layer for the demo; a FastAPI + JWT layer is the production path.

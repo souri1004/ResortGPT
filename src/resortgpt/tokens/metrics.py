@@ -21,12 +21,14 @@ def monthly_flows(tx: pd.DataFrame) -> pd.DataFrame:
     for c in ["earn", "purchase", "redeem", "partner", "expire", "refund", "transfer_in", "transfer_out"]:
         if c not in piv:
             piv[c] = 0
-    m = pd.DataFrame({
-        "issued": piv["earn"] + piv["purchase"],
-        "redeemed": piv["redeem"] - piv["refund"],       # net of cancelled bookings
-        "partner": piv["partner"],
-        "expired": piv["expire"],
-    })
+    m = pd.DataFrame(
+        {
+            "issued": piv["earn"] + piv["purchase"],
+            "redeemed": piv["redeem"] - piv["refund"],  # net of cancelled bookings
+            "partner": piv["partner"],
+            "expired": piv["expire"],
+        }
+    )
     m["burned"] = m["redeemed"] + m["partner"]
     m["outstanding"] = t.groupby("month")["signed_rt"].sum().cumsum()
     m["burn_to_earn"] = m["burned"] / m["issued"].replace(0, np.nan)
@@ -59,7 +61,8 @@ def kpis(d: TokenData, monthly: pd.DataFrame, usd_per_token: float) -> dict[str,
         "months_of_liability": outstanding / monthly_burn if monthly_burn else np.inf,
         "top10pct_liability_share": float(top10),
         "idle_12m_liability_share": float(bal[idle.reindex(bal.index).fillna(False)].sum() / outstanding)
-        if outstanding else 0.0,
+        if outstanding
+        else 0.0,
         "partner_share_of_burn": float(by.get("partner", 0) / burned) if burned else 0.0,
         "members_with_balance": int((members["balance_rt"] > 0).sum()),
     }
@@ -67,16 +70,30 @@ def kpis(d: TokenData, monthly: pd.DataFrame, usd_per_token: float) -> dict[str,
 
 def health_score(k: dict[str, float]) -> tuple[float, pd.DataFrame]:
     """0-100: healthy economies burn about what they issue, break little and spread liability."""
-    parts = pd.DataFrame([
-        {"component": "Burn vs issue (target 0.9-1.1)",
-         "score": 100 * max(0.0, 1 - abs(k["burn_to_earn_12m"] - 1.0) / 0.5), "weight": 0.35},
-        {"component": "Breakage (lower is better, 0% -> 100, 20% -> 0)",
-         "score": 100 * max(0.0, 1 - k["breakage_rate_12m"] / 0.20), "weight": 0.25},
-        {"component": "Months of liability (6 -> 100, 24 -> 0)",
-         "score": 100 * float(np.clip((24 - k["months_of_liability"]) / 18, 0, 1)), "weight": 0.20},
-        {"component": "Concentration: top 10% of members (40% -> 100, 80% -> 0)",
-         "score": 100 * float(np.clip((0.8 - k["top10pct_liability_share"]) / 0.4, 0, 1)), "weight": 0.20},
-    ])
+    parts = pd.DataFrame(
+        [
+            {
+                "component": "Burn vs issue (target 0.9-1.1)",
+                "score": 100 * max(0.0, 1 - abs(k["burn_to_earn_12m"] - 1.0) / 0.5),
+                "weight": 0.35,
+            },
+            {
+                "component": "Breakage (lower is better, 0% -> 100, 20% -> 0)",
+                "score": 100 * max(0.0, 1 - k["breakage_rate_12m"] / 0.20),
+                "weight": 0.25,
+            },
+            {
+                "component": "Months of liability (6 -> 100, 24 -> 0)",
+                "score": 100 * float(np.clip((24 - k["months_of_liability"]) / 18, 0, 1)),
+                "weight": 0.20,
+            },
+            {
+                "component": "Concentration: top 10% of members (40% -> 100, 80% -> 0)",
+                "score": 100 * float(np.clip((0.8 - k["top10pct_liability_share"]) / 0.4, 0, 1)),
+                "weight": 0.20,
+            },
+        ]
+    )
     return float((parts["score"] * parts["weight"]).sum()), parts.round(1)
 
 
@@ -96,7 +113,9 @@ def redemption_forecast(monthly: pd.DataFrame, months: int = 6) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def what_if(k: dict[str, float], earn_promo_pct: float = 0.0, expiry_change_months: int = 0) -> dict[str, float]:
+def what_if(
+    k: dict[str, float], earn_promo_pct: float = 0.0, expiry_change_months: int = 0
+) -> dict[str, float]:
     """Rough 12-month effect of an earn promotion or an expiry change on liability and breakage.
 
     Assumptions (stated in the UI): promo tokens are redeemed at the current burn-to-earn rate;
@@ -105,7 +124,14 @@ def what_if(k: dict[str, float], earn_promo_pct: float = 0.0, expiry_change_mont
     extra_issue = k["issued_12m_rt"] * earn_promo_pct
     breakage = k["breakage_rate_12m"] * max(0.0, 1 - expiry_change_months / 24)
     extra_burn = extra_issue * min(k["burn_to_earn_12m"], 1.0)
-    liability = k["liability_rt"] + extra_issue - extra_burn \
+    liability = (
+        k["liability_rt"]
+        + extra_issue
+        - extra_burn
         + (k["breakage_rate_12m"] - breakage) * k["issued_12m_rt"]
-    return {"liability_rt": liability, "breakage_rate": breakage,
-            "liability_change_rt": liability - k["liability_rt"]}
+    )
+    return {
+        "liability_rt": liability,
+        "breakage_rate": breakage,
+        "liability_change_rt": liability - k["liability_rt"],
+    }

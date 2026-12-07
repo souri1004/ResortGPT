@@ -42,15 +42,19 @@ def features(d: TokenData, rules: dict) -> pd.DataFrame:
     tx["drain_pct"] = np.where(tx["is_outflow"] & (bal > 0), tx["amount_rt"] / bal.replace(0, np.nan), 0.0)
     tx["days_since_prev"] = g["ts"].diff().dt.total_seconds().div(86400).fillna(0)
     seen_before = g.cumcount() > 0
-    tx["new_device"] = seen_before & tx["device_id"].notna() & \
-        (tx.groupby(["member_id", "device_id"]).cumcount() == 0)
+    tx["new_device"] = (
+        seen_before & tx["device_id"].notna() & (tx.groupby(["member_id", "device_id"]).cumcount() == 0)
+    )
     home = d.members.set_index("member_id")["home_country"]
     tx["foreign_ip"] = tx["ip_country"].notna() & (tx["ip_country"] != tx["member_id"].map(home))
     tx["out_n"] = tx["is_outflow"].astype(float)
     tx["outflows_24h"] = _rolling_sum(tx, "out_n", f"{rules['velocity_window_hours']}h")
     thr = rules["structuring_threshold_rt"]
-    tx["near_thr"] = ((tx["type"] == "redeem") & (tx["amount_rt"] >= thr * rules["structuring_band_lower"])
-                      & (tx["amount_rt"] < thr)).astype(float)
+    tx["near_thr"] = (
+        (tx["type"] == "redeem")
+        & (tx["amount_rt"] >= thr * rules["structuring_band_lower"])
+        & (tx["amount_rt"] < thr)
+    ).astype(float)
     tx["near_thr_n"] = _rolling_sum(tx, "near_thr", rules["structuring_window"])
     # Bursts: a member's outflows chained less than an hour apart. Each burst gets the share of the
     # balance it drained, whether it used a new device / foreign IP, and how long the member had
@@ -75,8 +79,11 @@ def features(d: TokenData, rules: dict) -> pd.DataFrame:
     # amount vs the member's own previous 90 days of outflows
     out_amt = tx["amount_rt"].where(tx["is_outflow"]).astype(float)
     tx["_oa"] = out_amt
-    roll = tx[["member_id", "ts", "_oa"]].groupby("member_id").rolling("90D", on="ts", closed="left",
-                                                                       min_periods=5)["_oa"]
+    roll = (
+        tx[["member_id", "ts", "_oa"]]
+        .groupby("member_id")
+        .rolling("90D", on="ts", closed="left", min_periods=5)["_oa"]
+    )
     mu, sd = roll.mean().to_numpy(), roll.std().to_numpy()
     tx["amount_z"] = np.where(tx["is_outflow"], (tx["amount_rt"] - mu) / np.where(sd > 0, sd, np.nan), np.nan)
     return tx.drop(columns=["_oa"])
@@ -84,10 +91,12 @@ def features(d: TokenData, rules: dict) -> pd.DataFrame:
 
 def apply_rules(tx: pd.DataFrame, d: TokenData, rules: dict) -> pd.DataFrame:
     out = tx["is_outflow"]
-    tx["takeover"] = out & (tx["drain_1h"] >= rules["takeover_drain_pct"]) & tx["foreign_ip"] & \
-        tx["new_device_1h"]
-    tx["dormant_drain"] = out & (tx["idle_days"] >= rules["dormant_days"]) & \
-        (tx["drain_1h"] >= rules["dormant_drain_pct"])
+    tx["takeover"] = (
+        out & (tx["drain_1h"] >= rules["takeover_drain_pct"]) & tx["foreign_ip"] & tx["new_device_1h"]
+    )
+    tx["dormant_drain"] = (
+        out & (tx["idle_days"] >= rules["dormant_days"]) & (tx["drain_1h"] >= rules["dormant_drain_pct"])
+    )
     tx["structuring"] = (tx["near_thr"] > 0) & (tx["near_thr_n"] >= rules["structuring_min_count"])
 
     # Transfer rings: an account receiving gifts from several accounts within a month.
@@ -96,20 +105,27 @@ def apply_rules(tx: pd.DataFrame, d: TokenData, rules: dict) -> pd.DataFrame:
     tx["gifts_in_window"] = _rolling_sum(tx, "_tin", rules["ring_window"])
     sinks = set(tx.loc[(tin > 0) & (tx["gifts_in_window"] >= rules["ring_min_senders"]), "member_id"])
     senders = set(tx.loc[(tx["type"] == "transfer_out") & tx["counterparty_id"].isin(sinks), "member_id"])
-    tx["ring_transfer"] = ((tx["type"] == "transfer_in") & tx["member_id"].isin(sinks)) | \
-        ((tx["type"] == "transfer_out") & tx["counterparty_id"].isin(sinks)) | \
-        ((tx["subtype"] == "signup_bonus") & tx["member_id"].isin(senders))
+    tx["ring_transfer"] = (
+        ((tx["type"] == "transfer_in") & tx["member_id"].isin(sinks))
+        | ((tx["type"] == "transfer_out") & tx["counterparty_id"].isin(sinks))
+        | ((tx["subtype"] == "signup_bonus") & tx["member_id"].isin(senders))
+    )
 
     # Partner collusion: a member's partner redemptions are mostly round 500s at one partner.
     p = tx[tx["type"] == "partner"].assign(round_=lambda x: x["amount_rt"] % 500 == 0)
-    stats = p.groupby("member_id").agg(n=("round_", "size"), share=("round_", "mean"),
-                                       partners=("partner_id", "nunique"))
-    sus = stats[(stats["n"] >= rules["partner_min_txns"]) & (stats["share"] >= rules["partner_round_share"])].index
+    stats = p.groupby("member_id").agg(
+        n=("round_", "size"), share=("round_", "mean"), partners=("partner_id", "nunique")
+    )
+    sus = stats[
+        (stats["n"] >= rules["partner_min_txns"]) & (stats["share"] >= rules["partner_round_share"])
+    ].index
     tx["partner_round"] = (tx["type"] == "partner") & tx["member_id"].isin(sus) & (tx["amount_rt"] % 500 == 0)
 
     # Point farming: points earned on a booking that was cancelled within a day of being made.
     b = d.bookings.dropna(subset=["cancel_date"])
-    quick = b.loc[(b["cancel_date"] - b["booking_date"]).dt.days <= rules["farming_cancel_days"], "booking_id"]
+    quick = b.loc[
+        (b["cancel_date"] - b["booking_date"]).dt.days <= rules["farming_cancel_days"], "booking_id"
+    ]
     tx["point_farming"] = (tx["type"] == "earn") & tx["booking_id"].isin(set(quick))
 
     tx["velocity"] = out & (tx["outflows_24h"] > rules["velocity_max_outflows"])
@@ -118,17 +134,36 @@ def apply_rules(tx: pd.DataFrame, d: TokenData, rules: dict) -> pd.DataFrame:
 
 
 def isolation_forest(tx: pd.DataFrame, rules: dict, test_start: pd.Timestamp) -> pd.DataFrame:
-    num = tx[["amount_rt", "balance_before", "drain_pct", "drain_1h", "idle_days", "days_since_prev", "outflows_24h",
-              "near_thr_n", "gifts_in_window"]].astype(float)
-    num = num.assign(log_amount=np.log1p(tx["amount_rt"]), hour=tx["ts"].dt.hour,
-                     new_device=tx["new_device"].astype(float), foreign_ip=tx["foreign_ip"].astype(float),
-                     amount_z=tx["amount_z"].clip(-10, 10).fillna(0))
+    num = tx[
+        [
+            "amount_rt",
+            "balance_before",
+            "drain_pct",
+            "drain_1h",
+            "idle_days",
+            "days_since_prev",
+            "outflows_24h",
+            "near_thr_n",
+            "gifts_in_window",
+        ]
+    ].astype(float)
+    num = num.assign(
+        log_amount=np.log1p(tx["amount_rt"]),
+        hour=tx["ts"].dt.hour,
+        new_device=tx["new_device"].astype(float),
+        foreign_ip=tx["foreign_ip"].astype(float),
+        amount_z=tx["amount_z"].clip(-10, 10).fillna(0),
+    )
     cat = pd.get_dummies(tx[["type", "channel"]].astype(str), dtype=float)
     X = pd.concat([num.fillna(0), cat], axis=1)
     p = rules["iforest"]
-    model = IsolationForest(n_estimators=p["n_estimators"], contamination=p["contamination"],
-                            random_state=p["random_state"], n_jobs=-1)
-    model.fit(X[tx["ts"] < test_start])                 # fitted only on earlier activity
+    model = IsolationForest(
+        n_estimators=p["n_estimators"],
+        contamination=p["contamination"],
+        random_state=p["random_state"],
+        n_jobs=-1,
+    )
+    model.fit(X[tx["ts"] < test_start])  # fitted only on earlier activity
     tx["iforest_score"] = -model.decision_function(X)
     tx["iforest"] = model.predict(X) == -1
     return tx
@@ -141,7 +176,9 @@ def score(tx: pd.DataFrame, rules: dict) -> pd.DataFrame:
     names = np.array([REASONS[c] for c in w])
     tx["reasons"] = ["; ".join(names[f]) for f in flags]
     tx["is_alert"] = tx["risk_score"] >= rules["alert_score"]
-    tx["risk_tier"] = pd.cut(tx["risk_score"], [-1, 24, 49, 79, 100], labels=["Low", "Medium", "High", "Critical"])
+    tx["risk_tier"] = pd.cut(
+        tx["risk_score"], [-1, 24, 49, 79, 100], labels=["Low", "Medium", "High", "Critical"]
+    )
     return tx
 
 
@@ -151,15 +188,20 @@ def cases(tx: pd.DataFrame, members: pd.DataFrame) -> pd.DataFrame:
     if a.empty:
         return pd.DataFrame()
     c = a.groupby("member_id").agg(
-        alerts=("txn_id", "size"), max_score=("risk_score", "max"),
-        usd_at_risk=("usd_value", "sum"), first_seen=("ts", "min"), last_seen=("ts", "max"),
-        reasons=("reasons", lambda s: "; ".join(sorted({r for x in s for r in x.split("; ") if r}))))
+        alerts=("txn_id", "size"),
+        max_score=("risk_score", "max"),
+        usd_at_risk=("usd_value", "sum"),
+        first_seen=("ts", "min"),
+        last_seen=("ts", "max"),
+        reasons=("reasons", lambda s: "; ".join(sorted({r for x in s for r in x.split("; ") if r}))),
+    )
     m = members.set_index("member_id")[["tier", "home_country", "balance_rt"]]
     return c.join(m).sort_values(["usd_at_risk", "max_score"], ascending=False).reset_index()
 
 
-def evaluate(tx: pd.DataFrame, truth: pd.Series, test_start: pd.Timestamp, rules: dict
-             ) -> tuple[pd.DataFrame, pd.DataFrame]:
+def evaluate(
+    tx: pd.DataFrame, truth: pd.Series, test_start: pd.Timestamp, rules: dict
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Precision / recall on the test window, per method and per fraud type (labels used only here)."""
     m = (tx["ts"] >= test_start).to_numpy()
     y = truth.notna().to_numpy()[m].astype(int)
@@ -173,17 +215,29 @@ def evaluate(tx: pd.DataFrame, truth: pd.Series, test_start: pd.Timestamp, rules
     rows = []
     for name, (pred, s) in methods.items():
         pred = pred.astype(int)
-        rows.append({"method": name, "precision": precision_score(y, pred, zero_division=0),
-                     "recall": recall_score(y, pred, zero_division=0), "f1": f1_score(y, pred, zero_division=0),
-                     "pr_auc": average_precision_score(y, s) if y.any() else np.nan,
-                     "alerts": int(pred.sum()), "fraud_caught": int((pred & y).sum()),
-                     "usd_fraud_caught": float(usd[(pred == 1) & (y == 1)].sum()),
-                     "usd_fraud_total": float(usd[y == 1].sum())})
+        rows.append(
+            {
+                "method": name,
+                "precision": precision_score(y, pred, zero_division=0),
+                "recall": recall_score(y, pred, zero_division=0),
+                "f1": f1_score(y, pred, zero_division=0),
+                "pr_auc": average_precision_score(y, s) if y.any() else np.nan,
+                "alerts": int(pred.sum()),
+                "fraud_caught": int((pred & y).sum()),
+                "usd_fraud_caught": float(usd[(pred == 1) & (y == 1)].sum()),
+                "usd_fraud_total": float(usd[y == 1].sum()),
+            }
+        )
     t = truth[m]
     alert = tx["is_alert"].to_numpy()[m]
-    by_type = (pd.DataFrame({"fraud_type": t.to_numpy(), "caught": alert}).dropna(subset=["fraud_type"])
-               .groupby("fraud_type")["caught"].agg(["size", "sum", "mean"])
-               .rename(columns={"size": "fraud_txns", "sum": "caught", "mean": "recall"}).reset_index())
+    by_type = (
+        pd.DataFrame({"fraud_type": t.to_numpy(), "caught": alert})
+        .dropna(subset=["fraud_type"])
+        .groupby("fraud_type")["caught"]
+        .agg(["size", "sum", "mean"])
+        .rename(columns={"size": "fraud_txns", "sum": "caught", "mean": "recall"})
+        .reset_index()
+    )
     return pd.DataFrame(rows), by_type
 
 

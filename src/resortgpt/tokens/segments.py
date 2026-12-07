@@ -15,8 +15,14 @@ from sklearn.preprocessing import StandardScaler
 from resortgpt.tokens.data_loader import TokenData
 
 # Balance is taken relative to what the member earns, so large owners are not a segment by size.
-FEATURES = ["balance_per_earn", "purchases_per_yr", "redeems_per_yr", "partner_share", "months_idle",
-            "burn_to_earn"]
+FEATURES = [
+    "balance_per_earn",
+    "purchases_per_yr",
+    "redeems_per_yr",
+    "partner_share",
+    "months_idle",
+    "burn_to_earn",
+]
 
 
 def member_features(d: TokenData, years: float = 2.0) -> pd.DataFrame:
@@ -33,7 +39,9 @@ def member_features(d: TokenData, years: float = 2.0) -> pd.DataFrame:
     f["purchases_per_yr"] = n["purchase"].reindex(f.index).fillna(0) / years
     f["redeems_per_yr"] = (n["redeem"] + n["partner"]).reindex(f.index).fillna(0) / years
     burn = (by["redeem"] - by["refund"] + by["partner"]).reindex(f.index).fillna(0)
-    f["partner_share"] = (by["partner"].reindex(f.index).fillna(0) / burn.replace(0, np.nan)).fillna(0).clip(0, 1)
+    f["partner_share"] = (
+        (by["partner"].reindex(f.index).fillna(0) / burn.replace(0, np.nan)).fillna(0).clip(0, 1)
+    )
     f["months_idle"] = ((d.as_of - own.reindex(f.index)).dt.days / 30.4).fillna(60).clip(0, 60)
     issued = (by["earn"] + by["purchase"]).reindex(f.index).fillna(0)
     f["burn_to_earn"] = (burn / issued.replace(0, np.nan)).fillna(0).clip(0, 3)
@@ -44,10 +52,12 @@ def member_features(d: TokenData, years: float = 2.0) -> pd.DataFrame:
 def _name(centres: pd.DataFrame) -> dict[int, str]:
     """Greedy rule-based naming from cluster centres (original units)."""
     left, names = list(centres.index), {}
-    for persona, col, pick in [("partner_explorer", "partner_share", "max"),
-                               ("dormant_owner", "months_idle", "max"),
-                               ("deal_hunter", "purchases_per_yr", "max"),
-                               ("hoarder", "burn_to_earn", "min")]:
+    for persona, col, pick in [
+        ("partner_explorer", "partner_share", "max"),
+        ("dormant_owner", "months_idle", "max"),
+        ("deal_hunter", "purchases_per_yr", "max"),
+        ("hoarder", "burn_to_earn", "min"),
+    ]:
         c = centres.loc[left, col]
         k = int(c.idxmax() if pick == "max" else c.idxmin())
         names[k] = persona
@@ -65,10 +75,19 @@ def segment(d: TokenData, cfg: dict, personas: pd.DataFrame | None = None) -> di
     f["cluster"] = km.labels_
     names = _name(f.groupby("cluster")[FEATURES].mean())
     f["segment"] = f["cluster"].map(names)
-    summary = f.groupby("segment").agg(
-        members=("cluster", "size"), liability_rt=("balance_rt", "sum"), avg_balance=("balance_rt", "mean"),
-        redeems_per_yr=("redeems_per_yr", "mean"), purchases_per_yr=("purchases_per_yr", "mean"),
-        partner_share=("partner_share", "mean"), months_idle=("months_idle", "mean")).reset_index()
+    summary = (
+        f.groupby("segment")
+        .agg(
+            members=("cluster", "size"),
+            liability_rt=("balance_rt", "sum"),
+            avg_balance=("balance_rt", "mean"),
+            redeems_per_yr=("redeems_per_yr", "mean"),
+            purchases_per_yr=("purchases_per_yr", "mean"),
+            partner_share=("partner_share", "mean"),
+            months_idle=("months_idle", "mean"),
+        )
+        .reset_index()
+    )
     summary["liability_share"] = summary["liability_rt"] / summary["liability_rt"].sum()
     summary["campaign"] = summary["segment"].map(sc["campaigns"])
     out = {"members": f.reset_index(), "summary": summary.sort_values("liability_rt", ascending=False)}
@@ -77,6 +96,7 @@ def segment(d: TokenData, cfg: dict, personas: pd.DataFrame | None = None) -> di
         ok = truth.notna()
         out["quality"] = {
             "purity": float((f.loc[ok, "segment"] == truth[ok]).mean()),
-            "adjusted_rand": float(adjusted_rand_score(truth[ok], f.loc[ok, "segment"]))}
+            "adjusted_rand": float(adjusted_rand_score(truth[ok], f.loc[ok, "segment"])),
+        }
         out["crosstab"] = pd.crosstab(f.loc[ok, "segment"], truth[ok])
     return out

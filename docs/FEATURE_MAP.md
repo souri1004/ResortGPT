@@ -94,12 +94,22 @@ commands at the bottom), and **Tests** are the checks that cover it.
 ## 10. Teammate's demo dashboard (kept, not in the menu)
 `src/resortgpt/ui/demo_revenue_page.py` (original revenue page, runs on its own), `src/resortgpt/ui/forecast_demo.py`, `tests/test_forecast_demo.py`
 
+## 11. D3 Resort Token health, fraud and segments (started by another member, adapted to the shared data)
+| | Files |
+|---|---|
+| Code | `src/resortgpt/tokens/data_loader.py` (ledger + balances from curated `token_txn`, `members`, `bookings`), `metrics.py` (liability, breakage, burn/earn, health score, redemption forecast, what-if), `fraud.py` (one rule per fraud pattern + Isolation Forest, reason codes, cases ranked by $), `segments.py` (K-means personas + campaigns), `insights.py` (redemption-trend model with backtest: Holt-Winters vs seasonal baselines, WAPE/MAPE/RMSE; exchange & loyalty KPIs; transfer-ring graph; executive recommendations with $ and assumptions), `pipeline.py` |
+| Config | `configs/tokens.yaml` |
+| Output | `data/tokens/*.parquet`, `reports/d3/metrics.json`, `reports/d3/d3_tokens.md` |
+| UI | `src/resortgpt/ui/views/tokens.py` (Token economy, Fraud center); token KPIs on Overview |
+| Tests | `tests/tokens/test_tokens.py` |
+
 ## Commands
 | Task | Windows (`scripts/run.ps1`) | make |
 |---|---|---|
 | Data: generate + clean + report | `.\scripts\run.ps1 data` | `make data` |
 | D1: forecast, hidden demand, allocation, cancellation, report, MLflow | `.\scripts\run.ps1 forecast` | `make forecast` |
 | Time Machine replays | `.\scripts\run.ps1 timemachine` | `make timemachine` |
+| D3 tokens, fraud, segments | `.\scriptsun.ps1 tokens` | `make tokens` |
 | Concierge data + search index | `.\scripts\run.ps1 concierge` | `make concierge` |
 | App (all roles) | `.\scripts\run.ps1 ui` | `make ui` |
 | MLflow UI | `.\scripts\run.ps1 mlflow-ui` | `make mlflow-ui` |

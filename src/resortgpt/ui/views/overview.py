@@ -93,6 +93,9 @@ def overview_page() -> None:
         border=True,
     )
 
+    if user.can("tokens"):
+        _token_row()
+
     st.subheader("Top actions this quarter")
     top = top_actions(actions, names)
     if top.empty:
@@ -144,3 +147,26 @@ def overview_page() -> None:
                 "upside": st.column_config.NumberColumn("Pricing upside", format="dollar"),
             },
         )
+
+
+def _token_row() -> None:
+    """D3 headline numbers next to the forecast KPIs (company-wide roles only)."""
+    import json
+
+    from resortgpt.common.config import project_root
+
+    f = project_root() / "reports" / "d3" / "metrics.json"
+    if not f.exists():
+        return
+    m = json.loads(f.read_text(encoding="utf-8"))
+    k = st.columns(4)
+    k[0].metric("Token liability", D.usd(m["kpi_liability_usd"]), border=True)
+    k[1].metric("Token health score", f"{m['health_score']:.0f} / 100", border=True)
+    k[2].metric("Breakage (12 months)", f"{m['kpi_breakage_rate_12m']:.1%}", border=True)
+    k[3].metric(
+        "Open fraud cases",
+        f"{m['fraud_cases']:,}",
+        f"{D.usd(m['fraud_usd_caught'])} caught",
+        delta_color="off",
+        border=True,
+    )
